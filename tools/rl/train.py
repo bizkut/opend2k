@@ -44,6 +44,9 @@ def parse():
     ap.add_argument("--grid", type=int, default=12)
     ap.add_argument("--ticks-per-step", type=int, default=8)
     ap.add_argument("--max-ticks", type=int, default=60000)
+    ap.add_argument("--building-kill-bonus", type=float, default=0.0,
+                    help="reward per credit of opponent building value destroyed (not annealed)")
+    ap.add_argument("--time-penalty", type=float, default=0.0, help="reward per decision (not annealed)")
     ap.add_argument("--anneal-shaping", type=float, default=30e6, help="agent steps until shaping reaches 0")
     ap.add_argument("--lr", type=float, default=2.5e-4)
     ap.add_argument("--gamma", type=float, default=0.999)
@@ -75,7 +78,8 @@ def main():
 
     env = VecEnv(map=a.map, num_envs=a.envs, num_threads=a.threads, difficulty=a.difficulty, credits=a.credits,
                  house=a.house, obs_size=a.obs_size, grid=a.grid, ticks_per_step=a.ticks_per_step,
-                 max_ticks=a.max_ticks, seed=a.seed * 100003)
+                 max_ticks=a.max_ticks, seed=a.seed * 100003, building_kill_bonus=a.building_kill_bonus,
+                 time_penalty=a.time_penalty)
     spec = env.spec
     model = Policy(spec).to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr, eps=1e-5)

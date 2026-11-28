@@ -55,6 +55,7 @@ class _Cfg(C.Structure):
         ("ticks_per_step", C.c_int32), ("max_ticks", C.c_uint32), ("difficulty", C.c_int32), ("house", C.c_int32),
         ("credits", C.c_uint32), ("tech_level", C.c_int32), ("grid", C.c_int32), ("obs_size", C.c_int32),
         ("builtin_agent", C.c_int32), ("shaping", C.c_float), ("seed", C.c_uint32),
+        ("building_kill_bonus", C.c_float), ("time_penalty", C.c_float),
     ]
 
 
@@ -119,7 +120,7 @@ class VecEnv:
         for k, v in cfg.items():
             if not hasattr(c, k):
                 raise TypeError(f"unknown config field {k!r}")
-            setattr(c, k, int(v) if k != "shaping" else float(v))
+            setattr(c, k, float(v) if isinstance(getattr(c, k), float) else int(v))
         self.config = {k: getattr(c, k) for k, _ in _Cfg._fields_}
         h = self._lib.d2k_vec_create((data_dir or default_data_dir()).encode(), map.encode(), num_envs, num_threads,
                                      C.byref(c))

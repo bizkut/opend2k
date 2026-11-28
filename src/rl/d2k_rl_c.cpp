@@ -50,6 +50,8 @@ void d2k_cfg_default(d2k_cfg* cfg) {
     cfg->obs_size = d.obsSize;
     cfg->builtin_agent = d.builtinAgent;
     cfg->shaping = d.shaping;
+    cfg->building_kill_bonus = d.buildingKillBonus;
+    cfg->time_penalty = d.timePenalty;
     cfg->seed = d.seed;
 }
 
@@ -75,6 +77,8 @@ d2k_vec* d2k_vec_create(const char* dataDir, const char* map, int32_t numEnvs, i
         cfg.obsSize = c->obs_size;
         cfg.builtinAgent = c->builtin_agent != 0;
         cfg.shaping = c->shaping;
+        cfg.buildingKillBonus = c->building_kill_bonus;
+        cfg.timePenalty = c->time_penalty;
         cfg.seed = c->seed;
         if (numThreads <= 0) numThreads = static_cast<int32_t>(std::max(1u, std::thread::hardware_concurrency()));
         auto v = std::make_unique<d2k_vec>();

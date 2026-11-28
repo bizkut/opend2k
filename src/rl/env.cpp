@@ -254,7 +254,7 @@ bool Env::step(const std::int32_t* action, float& reward, bool& terminated, bool
 
     // Dense terms: spice harvested, value destroyed (the opponent's losses only: sandworm meals of
     // other sides are not the agent's doing) and value lost.
-    double killed = 0, lost = 0;
+    double killed = 0, lost = 0, buildingsKilled = 0;
     for (int s : {kAgent, kOpponent}) {
         const Side& S = w.sides()[s];
         double v = 0;
@@ -263,7 +263,9 @@ bool Env::step(const std::int32_t* action, float& reward, bool& terminated, bool
             if (d > 0) v += double(d) * w.unitCost(t, s);
         }
         lostPerType_[s] = S.unitsLostPerType;
-        v += buildingValueLost(s);
+        const double b = buildingValueLost(s);
+        v += b;
+        if (s == kOpponent) buildingsKilled = b;
         (s == kAgent ? lost : killed) += v;
     }
     trackBuildings();
@@ -275,6 +277,10 @@ bool Env::step(const std::int32_t* action, float& reward, bool& terminated, bool
     // Low power: small per decision (a whole game of it ≈ -0.2, well below the ±1 outcome).
     if (e.powerDemand > 0 && e.powerPercent < 100) r -= 1e-4;
     r *= cfg_.shaping;
+    // Finishing terms (not annealed with the shaping): extra credit for the opponent's buildings
+    // (elimination needs them gone) and a per-decision time cost, so a won-but-unfinished game
+    // that runs into the time limit scores below finishing it.
+    r += cfg_.buildingKillBonus * buildingsKilled - cfg_.timePenalty;
     valueKilled_ += killed;
     valueLost_ += lost;
 

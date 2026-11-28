@@ -167,6 +167,7 @@ All terms are computed per agent step from **deltas** of engine counters. Engine
 | Enemy value destroyed | the **opponent's (side 1) losses only**: Σ_type `unitCost(type) · Δside1.unitsLostPerType[type]` + building value from the env's diff of side 1's building pool. No attacker attribution: the engine keeps no per-killer counters, so side-1 losses to worms or crushing still count | +1e-4 per credit |
 | Own value lost | same for own side | −1e-4 per credit |
 | Low power | `powerPercent < 100` (a whole game of it ≈ −0.2) | −1e-4 per step |
+| Finishing (optional, **not annealed**) | `building_kill_bonus` × opponent building value destroyed; `time_penalty` per decision (`train.py --building-kill-bonus 1e-4 --time-penalty 1e-4`; default 0) | +1e-4 per credit / −1e-4 per step |
 | Truncation | tick ≥ T_max = 60,000 (40 game-min; built-in-AI games last 35k-100k ticks, §10) → done. **Treated as terminal in GAE** (no bootstrap: the auto-reset overwrites the final observation). Eval uses the score difference. Horizon ≈ 7,500 decisions → γ = 0.999, GAE λ = 0.95 | — |
 
 - Shaping weights are annealed to 0 over training, leaving the sparse win/loss signal (this avoids reward hacking such as farming harvests instead of winning).
@@ -329,6 +330,12 @@ cmake --build build --target d2k_bench
   - **Change:** `easy_ppo3` = `--init easy_ppo2/model_600 --bc-reg 0.5 --bc-reg-anneal 60e6 --anneal-shaping 60e6 --total 30e6`, so the teacher and shaping fade 3× slower.
   - The gate now evaluates on **144** held-out games (seeds from 910000001), because 48 games are too noisy (±6 points) to judge a 90 % threshold.
   - Fallback if `easy_ppo3` also plateaus below 90 %: accept `model_600` for the next stage and address the time-limit games through the reward (destroying the last enemy buildings) instead.
+- **`easy_ppo3` plateau** (144 games each): the best was `model_1100` with **129 won, 3 lost, 12 truncated (89.6 %)**; the others ranged 75-89 %. Losses fell to 3-5, so time-limit games are now the only gap.
+  - **Change:** `easy_ppo4` = `--init easy_ppo3/model_1100 --bc-reg 0.4 --bc-reg-anneal 60e6 --anneal-shaping 60e6 --building-kill-bonus 1e-4 --time-penalty 1e-4 --total 15e6`.
+  - The two new terms are not annealed:
+    - A typical finished game earns about +0.8 for buildings destroyed.
+    - The time penalty costs about −0.25 for a 2,500-decision win and −0.75 when the game hits the limit, so finishing pays.
+  - Evaluation is unaffected: `evaluate.py` scores win / loss / truncation only.
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
@@ -517,3 +524,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 
   `easy_ppo2/model_600`: 42/48 won, 0 lost (87.5 %) vs Easy at 10,500.
 - v1.12 (2026-11-28): `easy_ppo2` drift found (88 % → 83 % on 144 games as `bc_reg` decayed); `easy_ppo3` restarted from `model_600` with a 3× slower anneal; gate on 144 games; fallback rule.
+- v1.13 (2026-11-28): `easy_ppo3` plateau at 89.6 %, its remaining gap time-limit games; non-annealed finishing reward (`building_kill_bonus`, `time_penalty`) added to the env and C ABI; `easy_ppo4` fine-tunes from `model_1100`.

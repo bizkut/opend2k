@@ -27,6 +27,8 @@ typedef struct d2k_cfg {
     int32_t builtin_agent;    /* 1: side 0 played by the built-in AI, actions ignored (baseline) */
     float shaping;            /* dense reward multiplier (1.0) */
     uint32_t seed;            /* episode seed = seed + env + num_envs * episode */
+    float building_kill_bonus; /* per credit of opponent building value destroyed, not annealed (0) */
+    float time_penalty;        /* per decision, not annealed (0) */
 } d2k_cfg;
 
 typedef struct d2k_spec {

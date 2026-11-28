@@ -90,6 +90,8 @@ struct EnvConfig {
     int obsSize = 64;                // S (>= the map width and height)
     bool builtinAgent = false;       // side 0 played by the built-in AI (reference baseline; actions ignored)
     float shaping = 1.0f;            // multiplier of the dense reward terms
+    float buildingKillBonus = 0.0f;  // per credit of opponent building value destroyed (not annealed)
+    float timePenalty = 0.0f;        // per decision (not annealed); 1e-4 ≈ -0.75 over a 60k-tick game
     std::uint32_t seed = 1;          // episode seed = seed + env + numEnvs * episode
 };
 
