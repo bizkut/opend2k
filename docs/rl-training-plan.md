@@ -493,6 +493,10 @@ cmake --build build --target d2k_bench
   - The target head's 1×1 convolutions scored each cell from its own features plus a one-hot of the source cell, so it could not measure distance to the squad. It now also gets each cell's distance to the source cell and its x / y position (all / G).
   - `Policy.load_compatible` loads earlier checkpoints with the new input weights at zero. Checked: the loaded model's target logits equal the old model's exactly (max difference 0.0). `train.py --init`, `evaluate.py` and `imitation.py` use it.
   - **Run `all_v4`:** `--init all_v3/model_300 --bc-steps 3e6 --bc-reg 1.0`, otherwise as before.
+  - **Results:**
+    - `model_100` (still in BC): 144-game gate **92.4 %** (133 / 5 / 6). **On 432 games 85 %** (368 / 33 / 31; Atreides 83 / Harkonnen 82 / Ordos 90 %), the best confirmed agent so far; the teacher is at 91 %.
+    - `model_300` agreement: verb 99.0 / building 99.1 / unit 100 / src 99.8 / **dst 68.9 %** (barely moved; NLL 0.80 → 0.74). Greedy on 144 games: **80 %** (Atreides 83 / Harkonnen 74 / Ordos 84 %), up from 58 %.
+    - The target head is still the one imitation gap. A possible remaining cause is ties: the teacher's "nearest enemy building" is chosen per tile and then rounded to a cell. Next diagnosis: split dst agreement by case (visible enemy building vs mirror-of-base fallback).
 
 Reproduce Phase 3:
 ```sh
@@ -687,3 +691,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.23 (2026-11-28): observable teacher (order-recency plane, layout 2, repair after attacks when credits > 2,000): 91 / 80 / 65 % at 10,500 / 7,750 / 5,000; `imitation.py`; run `all_v2` from scratch; canary re-baselined.
 - v1.24 (2026-11-28): `all_v2` stalled at 77 % (432 games); greedy play exposes a rare-head defect (Atreides/Harkonnen never build their factory); head-balanced imitation loss; run `all_v3`.
 - v1.25 (2026-11-28): balanced BC fixed the building head (98.9 %, greedy wins for all houses); target head gets distance/position inputs (`dst_logits`, `load_compatible`); run `all_v4`.
+- v1.26 (2026-11-28): `all_v4`: 85 % on 432 games (best confirmed so far; teacher 91 %), greedy 80 %; dst agreement still ≈ 69 %.
