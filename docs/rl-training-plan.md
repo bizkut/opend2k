@@ -1,6 +1,11 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.31**: stage 1 promoted (`runs/stage1_all_easy10500.pt`, 89 % vs teacher 90 %). Owner's decision: later stages use **copying the teacher only (no PPO)**. Stage 2 (Easy at 5,000, all houses) is training as `bc_easy5000`. This file is revised until the plan is agreed; the change log is at the bottom.
+Status: **v1.32**: copying-only curriculum (owner's decision).
+- **Stage 1** (Easy 10,500): 89 % vs teacher 90 %.
+- **Stage 2** (Easy 5,000): 62.3 % vs teacher 65 %, promoted as `runs/stage2_all_easy5000.pt`.
+- **Stage 3** (Normal 10,500) training as `bc_normal10500`.
+
+This file is revised until the plan is agreed; the change log is at the bottom.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -535,6 +540,10 @@ cmake --build build --target d2k_bench
   - **Gate for copying-only stages:** within 3 points of the teacher in the same setting, on 432 unbiased games. Copying cannot exceed the teacher, so the v2 "teacher + N" gates no longer apply.
   - **Stage 2 run `bc_easy5000`:** `--init stage1_all_easy10500 --credits 5000 --house -1 --bc-steps 6e6 --total 6e6 --lr 5e-5`. Teacher at Easy 5,000: 65 % (432 games), so the gate is ≥ 62 %.
   - Baseline: the stage 1 model at 5,000 credits wins only **12 %** (51 / 343 / 38; Atreides 13 / Harkonnen 1 / Ordos 20 %) against the teacher's 65 %. Its play is tuned to the 10,500 start; the copying stage has to re-learn the teacher's lower-credit decisions.
+  - **Result (432 games each, checkpoints 100-700):** **62.3** / 57.6 / 53.2 / 60.2 / 55.1 / 52.3 / 61.3 %. `model_100` (269 / 119 / 44; Atreides 56 / Harkonnen 59 / Ordos 70 %) passes the ≥ 62 % gate and is promoted as `runs/stage2_all_easy5000.pt`.
+    - Longer copying did not help: the checkpoints scatter between 52 and 62 %, with Harkonnen the most variable (38-60 %).
+  - **Stage 3 (Normal at 10,500):** teacher **31 %** (132 / 262 / 38), built-in AI in our seat **21 %** (90 / 95 / 247), on 432 unbiased games. Gate ≥ 28 %.
+    - Run `bc_normal10500`: `--init stage2_all_easy5000 --difficulty 1 --credits 10500 --house -1 --bc-steps 6e6 --total 6e6 --lr 5e-5`.
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -754,3 +763,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.29 (2026-11-28): train/eval mismatch = completion-weighted episode statistics; unbiased evaluation (fixed games per slot) and length-weighted training stats; stage 1 at 89 % ≈ teacher 90 %; Harkonnen's gap is the teacher's; `ppo_pure` tests reward shaping.
 - v1.30 (2026-11-28): correction (training rates were not biased; the length weighting is reverted); the mismatch was mostly comparing checkpoint 1700 (train log 91 %) with 900 (eval 80 %); `all_v5/model_1700` = 85 %; PPO settles about 4 points below BC.
 - v1.31 (2026-11-28): copying-only stages (owner's decision); gate = within 3 points of the teacher; stage 2 `bc_easy5000` (gate ≥ 62 %).
+- v1.32 (2026-11-28): stage 2 promoted (62.3 % vs teacher 65 %); stage 3 Normal 10,500 (teacher 31 %, gate ≥ 28 %) `bc_normal10500`.
