@@ -343,6 +343,17 @@ cmake --build build --target d2k_bench
     - **pass** at ≥ 90 %;
     - **promote anyway** at ≥ 70 % (clearly above the scripted teacher's 58 % and the built-in AI's 42 % in the same seat) once the best result has not improved for 5 consecutive checkpoints.
   - If even 70 % is not reached by the end of the run, Normal is trained at the equal-credit setting (10,500) first, and 5,000-credit play is revisited after Normal.
+  - **Diagnosis at 3.5M steps** (`easy5k/model_200`, 144 games: 55 won, 74 lost):
+
+    | Outcome | Ticks p25 / p50 / p75 | Spice | Value killed | Value lost |
+    |---|---|---|---|---|
+    | Won | 18.5k / 20.6k / 27.2k | 10.3k | 14.5k | 10.7k |
+    | Lost | 32.5k / 37.9k / 47.4k | 7.8k | 11.2k | 18.5k |
+
+    - Losses are **late**: median 38k ticks ≈ 25 game-min, not early rushes. They are games where the agent's lower income (−25 % spice) lets the richer AI out-build it.
+    - Wins come early, when the agent's attack lands before the AI's economy pulls ahead.
+    - Training is flat (49 / 46 / 48 % at checkpoints 100-300). Entropy is 0.57 and the teacher weight 0.38, so the policy stays close to the teacher's plan, which itself wins only 58 % here.
+  - **Decision point at ~10M steps:** if still flat, fine-tune with the teacher weight reduced (`--bc-reg 0.1`, from the best checkpoint) so PPO can move toward earlier, stronger attacks; otherwise continue.
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
@@ -534,3 +545,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.13 (2026-11-28): `easy_ppo3` plateau at 89.6 %, its remaining gap time-limit games; non-annealed finishing reward (`building_kill_bonus`, `time_penalty`) added to the env and C ABI; `easy_ppo4` fine-tunes from `model_1100`.
 - v1.14 (2026-11-28): stage 1 passed (92.4 %, `easy_ppo4/model_300`); stage 2 (Easy at 5,000) started at a 49 % baseline.
 - v1.15 (2026-11-28): stage-2 gate made explicit (pass ≥ 90 %, promote ≥ 70 % after a 5-checkpoint plateau, else go to Normal at 10,500 first).
+- v1.16 (2026-11-28): stage-2 diagnosis (losses late, −25 % spice; training flat at 46-49 %); decision rule at 10M steps.
