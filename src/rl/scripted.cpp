@@ -6,9 +6,7 @@ namespace d2k::rl {
 
 ScriptedPolicy::ScriptedPolicy(const VecEnv& env)
     : T_(env.rules().templates.bin), envs_(env.numEnvs()), grid_(env.config().grid), cells_(env.cells()),
-      obsSize_(env.config().obsSize), mapW_(env.map().map.width), mapH_(env.map().map.height), maskSize_(env.maskSize()),
-      lastSent_(static_cast<std::size_t>(envs_), std::vector<int>(static_cast<std::size_t>(cells_), -1000)),
-      step_(static_cast<std::size_t>(envs_), 0) {}
+      obsSize_(env.config().obsSize), mapW_(env.map().map.width), mapH_(env.map().map.height), maskSize_(env.maskSize()) {}
 
 void ScriptedPolicy::act(const Buffers& obs, std::int32_t* actions) {
     for (int e = 0; e < envs_; ++e) actOne(obs, e, actions + static_cast<std::size_t>(e) * kActionHeads);
@@ -25,11 +23,6 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     auto src = [&](int verb) { return row(verb) + kBuildingItems + kUnitItems; };
     auto dst = [&](int verb) { return src(verb) + C; };
 
-    if (sc[scalar::kTick] == 0.0f) {  // first decision of an episode
-        step_[static_cast<std::size_t>(e)] = 0;
-        std::fill(lastSent_[static_cast<std::size_t>(e)].begin(), lastSent_[static_cast<std::size_t>(e)].end(), -1000);
-    }
-    const int step = step_[static_cast<std::size_t>(e)]++;
     std::fill(a, a + kActionHeads, 0);
 
     auto cellCentre = [&](int c, double& x, double& y) {
@@ -115,21 +108,19 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
             return;
         }
     }
-    if (vm[kRepair] && (step & 7) == 0) {
-        a[0] = kRepair;
-        a[3] = nearest(src(kRepair), bx, by);
-        return;
-    }
     int armed = 0;
     for (int t = 0; t < T_.unitCount; ++t)
         if (T_.units[t].primaryWeapon >= 0 && T_.units[t].specialBehavior == 0)
             armed += int(sc[scalar::kUnitsPerType + t] * 10 + 0.5f);
     if (vm[kSquadAttackMove] && armed >= 10) {
         const std::uint8_t* m = src(kSquadAttackMove);
-        auto& sent = lastSent_[static_cast<std::size_t>(e)];
+        // Pacing from the observation: a cell's squad is sent again only once the order-recency
+        // plane shows no order from that cell for kOrderRecencyMax decisions (255).
+        const std::uint8_t* rec = planes + kPlaneOrderRecency * plane;
         const std::uint8_t* eb = planes + kPlaneEnemyBuildingHealth * plane;
         for (int c = 0; c < C; ++c) {
-            if (!m[c] || step - sent[static_cast<std::size_t>(c)] < 40) continue;
+            const int x0 = (c % G) * mapW_ / G, y0 = (c / G) * mapH_ / G;
+            if (!m[c] || rec[static_cast<std::size_t>(y0) * S + x0] < 255) continue;
             double sx, sy;
             cellCentre(c, sx, sy);
             double tx = mapW_ - 1 - bx, ty = mapH_ - 1 - by;  // the mirror of the own base
@@ -140,12 +131,16 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
                         const double d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
                         if (d < bd) bd = d, tx = x, ty = y;
                     }
-            sent[static_cast<std::size_t>(c)] = step;
             a[0] = kSquadAttackMove;
             a[3] = c;
             a[4] = std::clamp(int(ty) * G / mapH_, 0, G - 1) * G + std::clamp(int(tx) * G / mapW_, 0, G - 1);
             return;
         }
+    }
+    if (vm[kRepair] && sc[scalar::kCredits] > 0.2f) {  // repairs cost credits: only with > 2,000 to spare
+        a[0] = kRepair;
+        a[3] = nearest(src(kRepair), bx, by);
+        return;
     }
     a[0] = kNoop;
 }

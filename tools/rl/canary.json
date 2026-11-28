@@ -1,6 +1,6 @@
 {
   "stamps": {
-    "layout_version": 1,
+    "layout_version": 2,
     "engine_rev": "game:14f0947fc9f0 formats:f0c3b7470149",
     "data_hash": "d7658ffdaee6b19ced7aec1f81ea2bf1fff85c9558f7c8e61602b61ef3d5a1b6"
   },
@@ -30,24 +30,10 @@
       "mean_ticks": 44123
     },
     "scripted": {
-      "won": 27,
-      "lost": 14,
-      "truncated": 7,
-      "mean_ticks": 32795
-    }
-  },
-  "checkpoint": {
-    "checkpoint": "tools/rl/runs/easy_ppo2/model_600.pt",
-    "greedy": false,
-    "episodes": 48,
-    "won": 42,
-    "lost": 0,
-    "truncated": 6,
-    "win_rate": 0.875,
-    "stamps": {
-      "layout_version": 1,
-      "engine_rev": "game:14f0947fc9f0 formats:f0c3b7470149",
-      "data_hash": "d7658ffdaee6b19ced7aec1f81ea2bf1fff85c9558f7c8e61602b61ef3d5a1b6"
+      "won": 25,
+      "lost": 13,
+      "truncated": 10,
+      "mean_ticks": 33600
     }
   }
 }

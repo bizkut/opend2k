@@ -1,19 +1,19 @@
 #pragma once
-// Hand-scripted macro policy over the RL action interface (docs/rl-training-plan.md §11): it reads
-// only the observation (planes, scalars, masks) plus static template data and picks masked
-// actions. Used as the Phase 1 acceptance check that the action API can win, as the expert for
-// behaviour-cloning warm starts, and as a baseline.
+// Hand-scripted macro policy over the RL action interface (docs/rl-training-plan.md §11): a pure
+// function of the observation (planes, scalars, masks) plus static template data - no hidden
+// state, so a policy can imitate it exactly. Used as the Phase 1 acceptance check that the action
+// API can win, as the expert for behaviour cloning, and as a baseline.
 //
 // Priorities each decision: deploy the MCV; place a ready building; build power when below 130 %,
 // two refineries, a light and a heavy factory, a silo when storage is nearly full, a third
-// refinery when rich; the most expensive armed regular unit; repair now and then; with 10+ armed
-// units, attack-move each squad cell (at most every 40 decisions per cell) towards the nearest
-// visible enemy building, else the mirror of the own base.
+// refinery when rich; the most expensive armed regular unit; repair a damaged building; with 10+
+// armed units, attack-move each squad cell whose order-recency plane shows no order for
+// kOrderRecencyMax decisions towards the nearest visible enemy building, else the mirror of the
+// own base.
 
 #include "rl/env.hpp"
 
 #include <cstdint>
-#include <vector>
 
 namespace d2k::rl {
 
@@ -28,8 +28,6 @@ private:
 
     const formats::TemplatesBin& T_;
     int envs_, grid_, cells_, obsSize_, mapW_, mapH_, maskSize_;
-    std::vector<std::vector<int>> lastSent_;  // [env][cell] decision of the last attack order
-    std::vector<int> step_;                   // decisions in the current episode
 };
 
 }  // namespace d2k::rl

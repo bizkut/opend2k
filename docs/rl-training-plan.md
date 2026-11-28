@@ -458,6 +458,24 @@ cmake --build build --target d2k_bench
     2. A new observation plane, "decisions since a squad order was last issued from this cell" (clamped at 40, kept by the env for whoever acts), which the teacher's cooldown reads instead of its private counters.
 
     This is a layout change (planes 22 → 23, `D2K_RL_LAYOUT_VERSION` 2), so checkpoints restart from BC. Expected: argmax agreement close to 100 %, the agent ≈ the teacher, and PPO then has to go beyond it.
+- **Phase 4a step 2 implemented: observable teacher (layout 2).**
+  - New plane 22 `order_recency`: per action-grid cell, decisions since a squad order was last issued from it, clamped at 40 and scaled to 0..255. The env keeps it for whoever acts. `D2K_RL_LAYOUT_VERSION` = 2, so layout-1 checkpoints are refused.
+  - Teacher (`scripted.cpp`) changes:
+    - The per-cell attack cooldown reads that plane (no private counters).
+    - Repair happens whenever a repairable building exists and credits > 2,000.
+    - Repair is ranked **after** attacks: ranked first and unconditional, decaying buildings kept it repairing forever, and it won only 13 % (208 of 432 games to the time limit).
+  - **New teacher vs AI Easy, random house, 432 games:**
+
+    | Agent credits | Won / lost / time limit | Win rate | Old teacher |
+    |---|---|---|---|
+    | 10,500 | 392 / 15 / 25 | **91 %** | 90 % |
+    | 7,750 | 347 / 54 / 31 | **80 %** | 81 % (Atreides) |
+    | 5,000 | 281 / 112 / 39 | **65 %** | 58 % (Atreides) |
+
+    The teacher is now a pure function of the observation, and no weaker.
+  - **Run `all_v2`:** from scratch (new layout), non-recurrent (the teacher no longer has hidden state), `--house -1 --credits 10500 --bc-steps 4e6 --bc-reg 1.0`, finishing reward, 30M steps.
+  - **Check after BC:** `tools/rl/imitation.py` (per-head NLL and argmax agreement with the teacher); the expectation is close to 100 % agreement.
+  - The canary was re-baselined for layout 2 and the new teacher.
 
 Reproduce Phase 3:
 ```sh
@@ -649,3 +667,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.20 (2026-11-28): stage-2 remedy stalled at a best of 59.7 %; credit step Easy at 7,750 (teacher 81 %, built-in 77 %, agent 66 %); `easy7750` run; Phase 4a is the fallback if it stalls.
 - v1.21 (2026-11-28): correction (the teacher wins 94 % at Easy 10,500, not 65 %; the agent never beat it); `easy7750` stalled at 78.5 %, so Phase 3 ends; Phase 4a step 1: LSTM memory + all three houses (`--house -1`, house one-hot, per-house evaluation); run `all_easy10500`.
 - v1.22 (2026-11-28): the memory run tops out at 79 % on 432 games (teacher 90 %); 432-game confirmation is required for promotion; per-head imitation diagnosis finds the teacher's private timers as the cause; proposed fix (observable teacher + order-recency plane).
+- v1.23 (2026-11-28): observable teacher (order-recency plane, layout 2, repair after attacks when credits > 2,000): 91 / 80 / 65 % at 10,500 / 7,750 / 5,000; `imitation.py`; run `all_v2` from scratch; canary re-baselined.

@@ -41,10 +41,12 @@ enum Verb : int {
 constexpr int kBuildingItems = formats::kMaxBuildingTypes;  // 100
 constexpr int kUnitItems = formats::kMaxUnitTypes;          // 60
 constexpr int kActionHeads = 5;
-constexpr int kPlanes = 22;
+constexpr int kPlanes = 23;
 constexpr int kScalars = 256;
 constexpr int kInfoSize = 9;
-constexpr int kLayoutVersion = 1;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
+constexpr int kLayoutVersion = 2;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
+// Squad-order recency is observed up to this many decisions (kPlaneOrderRecency saturates there).
+constexpr int kOrderRecencyMax = 40;
 // Simulation sources this library was built from: "game:<tree> formats:<tree>[+dirty]" (cmake/RLRev.cmake).
 const char* engineRev();
 
@@ -56,8 +58,12 @@ enum Plane : int {
     kPlaneEnemyInfantry, kPlaneEnemyVehicles, kPlaneEnemyAircraft, kPlaneEnemyUnitHealth, kPlaneEnemyUnitType,
     kPlaneEnemyBuildingHealth, kPlaneEnemyBuildingType,
     kPlanePlacement, kPlaneCrate,
+    // Per action-grid cell: decisions since a squad order was last issued from that cell, clamped
+    // at kOrderRecencyMax and scaled to 0..255 (255 = never / long ago). The agent's own action
+    // history, so a policy (and the scripted teacher) can pace orders without hidden counters.
+    kPlaneOrderRecency,
 };
-static_assert(kPlaneCrate + 1 == kPlanes);
+static_assert(kPlaneOrderRecency + 1 == kPlanes);
 
 // Scalar layout (offsets into the kScalars floats).
 namespace scalar {
@@ -153,12 +159,13 @@ private:
     std::unique_ptr<game::World> world_;
     std::vector<std::uint8_t> mask_;      // maskSize()
     std::vector<std::int32_t> placeTile_; // per cell: tx | ty << 16, -1 none
+    std::vector<std::int32_t> lastOrder_; // per cell: decision index of the last squad order from it
     std::array<std::vector<Tracked>, game::kMaxSides> tracked_;
     std::array<std::array<int, formats::kMaxUnitTypes>, game::kMaxSides> lostPerType_{};
     std::int32_t spiceHarvested_ = 0;
     // Episode statistics.
     double return_ = 0, valueKilled_ = 0, valueLost_ = 0;
-    int length_ = 0, invalid_ = 0;
+    int length_ = 0, invalid_ = 0;  // length_ = decisions taken this episode
     int house_ = 0;  // the agent's house this episode
 };
 

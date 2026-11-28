@@ -69,6 +69,7 @@ Env::Env(const SimRules& rules, const SimMap& map, const EnvConfig& cfg) : rules
     if (cfg_.ticksPerStep < 1) throw std::runtime_error("ticksPerStep must be >= 1");
     mask_.assign(static_cast<std::size_t>(maskSize()), 0);
     placeTile_.assign(static_cast<std::size_t>(cells()), -1);
+    lastOrder_.assign(static_cast<std::size_t>(cells()), -kOrderRecencyMax);
 }
 
 Env::~Env() = default;
@@ -105,6 +106,7 @@ void Env::reset(std::uint32_t seed) {
     trackBuildings();
     return_ = valueKilled_ = valueLost_ = 0;
     length_ = invalid_ = 0;
+    std::fill(lastOrder_.begin(), lastOrder_.end(), -kOrderRecencyMax);
 }
 
 bool Env::squadUnit(const Unit& u, bool armedOnly) const {
@@ -193,6 +195,7 @@ bool Env::apply(const std::int32_t* a) {
             else w.orderMove(kAgent, i, tx, ty);
             ++n;
         }
+        if (n > 0) lastOrder_[static_cast<std::size_t>(src)] = length_;  // decision index of this order
         return n > 0;
     }
     case kDeployMcv: {
@@ -446,6 +449,14 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks) {
     for (int c = 0; c < cells(); ++c) {
         const std::int32_t t = placeTile_[static_cast<std::size_t>(c)];
         if (t >= 0) P(kPlanePlacement, t & 0xffff, t >> 16) = 255;
+    }
+    // Order recency per action-grid cell.
+    for (int c = 0; c < cells(); ++c) {
+        const int age = std::min(kOrderRecencyMax, length_ - lastOrder_[static_cast<std::size_t>(c)]);
+        const auto v = static_cast<std::uint8_t>(age * 255 / kOrderRecencyMax);
+        const CellRange r = range(c);
+        for (int y = r.y0; y < r.y1; ++y)
+            for (int x = r.x0; x < r.x1; ++x) P(kPlaneOrderRecency, x, y) = v;
     }
 
     int ownUnits = 0, ownBuildings = 0, enemyUnits = 0, enemyBuildings = 0;
