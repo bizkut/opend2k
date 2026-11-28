@@ -1,6 +1,6 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.30**: stage 1 (Easy at 10,500, all houses) promoted: `runs/stage1_all_easy10500.pt`, **89 % on 432 games, level with the teacher's 90 %**. PPO after BC settles around 85 %, below BC, with or without reward shaping (`ppo_pure` running). This file is revised until the plan is agreed; the change log is at the bottom.
+Status: **v1.31**: stage 1 promoted (`runs/stage1_all_easy10500.pt`, 89 % vs teacher 90 %). Owner's decision: later stages use **copying the teacher only (no PPO)**. Stage 2 (Easy at 5,000, all houses) is training as `bc_easy5000`. This file is revised until the plan is agreed; the change log is at the bottom.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -531,6 +531,10 @@ cmake --build build --target d2k_bench
     - Evaluated directly, `all_v5/model_1700` is **85 %** (368 / 27 / 37; Atreides 87 / Harkonnen 80 / Ordos 88 %).
     - The remaining 85 % vs 91 % gap is training-time games played by slightly older policies plus ±2-3 points of noise on 200 games. Decisions use evaluation only.
   - **What holds:** cautious PPO dips (80 % at 900), recovers to about 85 %, and does not reach the BC model's 89 %.
+- **Decision (owner): copying-only stages.** PPO after BC settled ~4 points below BC in every run, with or without reward shaping, so stages from 2 on use pure behaviour cloning of the teacher in each new setting (`--bc-steps = --total`). `ppo_pure` was stopped at 6M steps (84-86 %).
+  - **Gate for copying-only stages:** within 3 points of the teacher in the same setting, on 432 unbiased games. Copying cannot exceed the teacher, so the v2 "teacher + N" gates no longer apply.
+  - **Stage 2 run `bc_easy5000`:** `--init stage1_all_easy10500 --credits 5000 --house -1 --bc-steps 6e6 --total 6e6 --lr 5e-5`. Teacher at Easy 5,000: 65 % (432 games), so the gate is ≥ 62 %.
+  - Baseline: the stage 1 model at 5,000 credits wins only **12 %** (51 / 343 / 38; Atreides 13 / Harkonnen 1 / Ordos 20 %) against the teacher's 65 %. Its play is tuned to the 10,500 start; the copying stage has to re-learn the teacher's lower-credit decisions.
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -749,3 +753,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.28 (2026-11-28): stage 1 promoted for all houses (`all_v5/model_600`, 88.7 % on 432 games); PPO still degrades; train/eval mismatch noted; the gate runs on 432 games.
 - v1.29 (2026-11-28): train/eval mismatch = completion-weighted episode statistics; unbiased evaluation (fixed games per slot) and length-weighted training stats; stage 1 at 89 % ≈ teacher 90 %; Harkonnen's gap is the teacher's; `ppo_pure` tests reward shaping.
 - v1.30 (2026-11-28): correction (training rates were not biased; the length weighting is reverted); the mismatch was mostly comparing checkpoint 1700 (train log 91 %) with 900 (eval 80 %); `all_v5/model_1700` = 85 %; PPO settles about 4 points below BC.
+- v1.31 (2026-11-28): copying-only stages (owner's decision); gate = within 3 points of the teacher; stage 2 `bc_easy5000` (gate ≥ 62 %).
