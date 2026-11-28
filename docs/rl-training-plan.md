@@ -5,7 +5,8 @@ Status: **v1.32**: copying-only curriculum (owner's decision).
 - **Stage 2** (Easy 5,000): 62.3 % vs teacher 65 %, promoted as `runs/stage2_all_easy5000.pt`.
 - **Stage 3** (Normal 10,500): **40.7 % vs teacher 31 %**, the first clear win over the teacher, promoted as `runs/stage3_all_normal10500.pt`.
 - **Stage 4a** (Normal 7,500): **20.1 % vs teacher 13 %**, promoted as `runs/stage4a_all_normal7500.pt`.
-- **Stage 4b** (Normal 6,250) training as `bc_normal6250`.
+- **Stage 4b** (Normal 6,250): 13.9 % vs teacher 13 %, promoted as `runs/stage4b_all_normal6250.pt`.
+- **Stage 4c** (Normal 5,000, the original credits) training as `bc_normal5000`.
 
 This file is revised until the plan is agreed; the change log is at the bottom.
 
@@ -557,6 +558,11 @@ cmake --build build --target d2k_bench
     - `model_700` (87 / 314 / 31; Atreides 25 / Harkonnen 16 / Ordos 20 %) is promoted as `runs/stage4a_all_normal7500.pt`.
   - **Stage 4b (Normal at 6,250):** teacher **13 %** (55 / 352 / 25), built-in AI in our seat **6 %** (28 / 250 / 154), 432 games. Gate ≥ 10 %.
     - Run `bc_normal6250`: `--init stage4a_all_normal7500 --credits 6250`, otherwise as 4a.
+    - **Result (432 games each, checkpoints 100-700):** 13.2 / 12.0 / **13.9** / 9.3 / 13.0 / 12.7 / 11.8 %.
+    - `model_300` (60 / 352 / 20) is promoted as `runs/stage4b_all_normal6250.pt`. Level with the teacher; no margin this time.
+  - **Stage 4c (Normal at 5,000):** teacher **15 %** (64 / 342 / 26), built-in AI in our seat **3 %** (13 / 334 / 85), 432 games. Gate ≥ 12 %.
+    - The teacher is no worse than at 6,250 (the v1.18 9 % was a 144-game Atreides-only measure).
+    - Run `bc_normal5000`: `--init stage4b_all_normal6250 --credits 5000`, otherwise as 4a.
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -779,3 +785,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.32 (2026-11-28): stage 2 promoted (62.3 % vs teacher 65 %); stage 3 Normal 10,500 (teacher 31 %, gate ≥ 28 %) `bc_normal10500`.
 - v1.33 (2026-11-29): stage 3 promoted (40.7 % vs teacher 31 %, first win over the teacher); stage 4a Normal 7,500 (teacher 13 %, gate ≥ 10 %) `bc_normal7500`.
 - v1.34 (2026-11-29): stage 4a promoted (20.1 % vs teacher 13 %); stage 4b Normal 6,250 (teacher 13 %, gate ≥ 10 %) `bc_normal6250`.
+- v1.35 (2026-11-29): stage 4b promoted (13.9 % vs teacher 13 %); stage 4c Normal 5,000 (teacher 15 %, gate ≥ 12 %) `bc_normal5000`.
