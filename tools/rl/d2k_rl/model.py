@@ -51,7 +51,7 @@ class _Res(nn.Module):
 
 
 class Policy(nn.Module):
-    def __init__(self, spec: dict, width: int = 64, blocks: int = 1):
+    def __init__(self, spec: dict, width: int = 64, blocks: int = 1, recurrent: bool = False):
         super().__init__()
         C, S, G = spec["planes"], spec["obs_size"], spec["grid"]
         if S != 4 * G:
@@ -76,26 +76,71 @@ class Policy(nn.Module):
         for m in (self.verb, self.building, self.unit):
             nn.init.orthogonal_(m.weight, 0.01)
             nn.init.zeros_(m.bias)
+        # Memory (Phase 4a): an LSTM over decisions, added residually through a zero-initialised
+        # projection, so a non-recurrent checkpoint loaded into it behaves exactly as before.
+        self.recurrent = recurrent
+        if recurrent:
+            self.core = nn.LSTMCell(256, 256)
+            self.core_out = nn.Linear(256, 256)
+            nn.init.zeros_(self.core_out.weight)
+            nn.init.zeros_(self.core_out.bias)
+
+    def initial_state(self, batch: int, device) -> tuple[torch.Tensor, torch.Tensor] | None:
+        if not self.recurrent:
+            return None
+        z = torch.zeros(batch, 256, device=device)
+        return z, z.clone()
+
+    def _core(self, h, state, done):
+        """One memory step. `done` (B,) float: 1 where a new episode starts at this observation."""
+        if not self.recurrent:
+            return h, None
+        keep = (1.0 - done).unsqueeze(-1)
+        hx, cx = self.core(h, (state[0] * keep, state[1] * keep))
+        return h + self.core_out(hx), (hx, cx)
 
     def encode(self, planes: torch.Tensor, scalars: torch.Tensor):
         f = F.relu(self.blocks(self.patch(planes.float() * (1.0 / 255.0))))  # (B, w, G, G)
         pooled = torch.cat([f.mean((2, 3)), f.amax((2, 3))], 1)
         return f, self.trunk(torch.cat([pooled, self.scalar_mlp(scalars)], 1))
 
-    def get_value(self, planes, scalars):
-        return self.value(self.encode(planes, scalars)[1]).squeeze(-1)
+    def get_value(self, planes, scalars, state=None, done=None):
+        h = self.encode(planes, scalars)[1]
+        if self.recurrent:
+            h, _ = self._core(h, state, done)
+        return self.value(h).squeeze(-1)
 
-    def forward(self, planes, scalars, masks, actions=None, greedy: bool = False):
-        """Returns actions (B, 5), log-prob (B,), entropy (B,), value (B,). `masks` is the uint8
-        (B, mask_size) env mask; with `actions` given they are evaluated instead of sampled."""
-        B = planes.shape[0]
-        ar = torch.arange(B, device=planes.device)
+    def forward(self, planes, scalars, masks, actions=None, greedy: bool = False, state=None, done=None):
+        """Returns actions (B, 5), log-prob (B,), entropy (B,), value (B,), new memory state (None
+        without memory). `masks` is the uint8 (B, mask_size) env mask; with `actions` given they
+        are evaluated instead of sampled. Recurrent models need `state` and `done`."""
         f, h = self.encode(planes, scalars)
+        h, state = self._core(h, state, done)
+        return (*self._heads(f, h, masks, actions, greedy), state)
+
+    def forward_seq(self, planes, scalars, masks, actions, dones, state):
+        """Evaluate a (T, B, ...) sequence from memory `state`: encodes all T*B observations at
+        once, runs the memory over T, then the heads. Returns log-prob, entropy, value (T, B)."""
+        T, B = planes.shape[:2]
+        f, h = self.encode(planes.flatten(0, 1), scalars.flatten(0, 1))
+        if self.recurrent:
+            h = h.view(T, B, -1)
+            outs = []
+            for t in range(T):
+                o, state = self._core(h[t], state, dones[t])
+                outs.append(o)
+            h = torch.stack(outs).flatten(0, 1)
+        _, logp, ent, value = self._heads(f, h, masks.flatten(0, 1), actions.flatten(0, 1), False)
+        return logp.view(T, B), ent.view(T, B), value.view(T, B)
+
+    def _heads(self, f, h, masks, actions, greedy):
+        B = f.shape[0]
+        ar = torch.arange(B, device=f.device)
         value = self.value(h).squeeze(-1)
         masks = masks.bool()
         rows = masks[:, self.V:].view(B, self.V, -1)
         sample = actions is None
-        out = torch.zeros(B, 5, dtype=torch.long, device=planes.device) if sample else actions.long()
+        out = torch.zeros(B, 5, dtype=torch.long, device=f.device) if sample else actions.long()
 
         d = _Head(self.verb(h), masks[:, : self.V])
         if sample:

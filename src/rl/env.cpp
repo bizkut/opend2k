@@ -88,7 +88,10 @@ int Env::cellOf(int tx, int ty) const {
 void Env::reset(std::uint32_t seed) {
     SkirmishSetup setup;
     setup.techPos = &rules_.techPos;
-    setup.playerHouse = cfg_.house;
+    // -1: the agent's house is drawn from the episode seed (deterministic, independent of the
+    // simulation RNG), so every house appears equally often across episodes.
+    house_ = cfg_.house >= 0 ? cfg_.house % 3 : static_cast<int>((seed * 2654435761u) >> 16) % 3;
+    setup.playerHouse = house_;
     setup.aiPlayers = 1;
     setup.techLevel = cfg_.techLevel;
     setup.startingCredits = cfg_.credits;
@@ -303,6 +306,7 @@ bool Env::step(const std::int32_t* action, float& reward, bool& terminated, bool
         info[info::kSpiceHarvested] = static_cast<float>(spice);
         info[info::kValueKilled] = static_cast<float>(valueKilled_);
         info[info::kValueLost] = static_cast<float>(valueLost_);
+        info[info::kHouse] = static_cast<float>(house_);
         return true;
     }
     return false;
@@ -516,6 +520,7 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks) {
         scalars[k::kBuildingsPerGroup + g] = S.buildingsExistPerGroup[static_cast<std::size_t>(g)] / 10.0f;
     scalars[k::kMapWidth] = static_cast<float>(W) / Sz;
     scalars[k::kMapHeight] = static_cast<float>(H) / Sz;
+    scalars[k::kHouse + house_] = 1.0f;
 
     std::memcpy(masks, mask_.data(), mask_.size());
 }

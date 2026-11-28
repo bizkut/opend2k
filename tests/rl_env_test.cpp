@@ -79,7 +79,7 @@ void randomActions(Batch& b, std::vector<std::mt19937>& rngs) {
 
 struct Args {
     std::string data, map = "2PLAY10.MAP";
-    int scripted = 0, baseline = 0, difficulty = 0;
+    int scripted = 0, baseline = 0, difficulty = 0, house = 0;
     std::uint32_t credits = 5000;
 };
 
@@ -160,6 +160,7 @@ int winRate(const Args& args, int episodes, bool builtin) {
     d2k_cfg_default(&cfg);
     cfg.difficulty = args.difficulty;
     cfg.credits = args.credits;
+    cfg.house = args.house;
     cfg.builtin_agent = builtin;
     cfg.seed = 1;
     const int envs = std::min(episodes, 24);
@@ -219,6 +220,7 @@ int main(int argc, char** argv) {
         else if (k == "--baseline") args.baseline = std::atoi(v);
         else if (k == "--difficulty") args.difficulty = std::atoi(v);
         else if (k == "--credits") args.credits = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10));
+        else if (k == "--house") args.house = std::atoi(v);
     }
     if (args.data.empty() || formats::findFileNoCase(args.data + "/bin", "Templates.bin").empty()) {
         std::printf("(game data not found: rl_env_test skipped)\n");

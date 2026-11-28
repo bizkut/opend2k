@@ -365,7 +365,7 @@ cmake --build build --target d2k_bench
 
   | Opponent | Agent credits | Built-in AI in our seat | Scripted teacher | Agent so far |
   |---|---|---|---|---|
-  | Easy | 10,500 | — | 65 % (48 games) | **92.4 %** (stage 1 passed) |
+  | Easy | 10,500 | 86 / 90 / 87 % (Atreides / Harkonnen / Ordos) | 94 / 86 / 91 % | **92.4 %** Atreides (stage 1 passed) |
   | Easy | 5,000 | 42 % (48 games) | 58 % | 57 % (`easy5k_bc/model_800`, running) |
   | Normal | 10,500 | 17 % | 39 % | — |
   | Normal | 5,000 | 1 % | 9 % | — |
@@ -413,9 +413,25 @@ cmake --build build --target d2k_bench
   | Agent (`stage2_best_easy5000.pt`) | 95 | 30 | 19 | 66 % |
 
   - The agent trails both references whenever credits are tight.
-  - At 10,500 it beat the teacher by a wide margin (92 % vs 65 %), but at 7,750 and 5,000 it stays at or below it. Imitation of the teacher (whose decisions depend on timers the model cannot see, §11 greedy finding) appears to be the limit. Phase 4a's LSTM targets exactly that.
+  - **Correction (v1.21):** the "teacher 65 % at 10,500" figure used earlier was the BC *model*, not the teacher. Measured on 144 games, the teacher at Easy 10,500 wins 94 % as Atreides. So the agent has **never** beaten its teacher: 92.4 % vs 94 % at 10,500, 59.7 % vs 58 % at 5,000, 78.5 % vs 81 % at 7,750.
+    - It tracks the teacher closely everywhere, which is what an imitation-limited policy looks like. The teacher's decisions depend on timers the model cannot see (§11 greedy finding).
+    - Memory (Phase 4a's LSTM) is the direct test.
   - **Run `easy7750`:** `--init stage2_best_easy5000.pt --credits 7750 --bc-steps 2e6 --bc-reg 1.0 --lr 1e-4 --total 25e6`. Gate: ≥ 90 % (teacher + 10).
   - If this step also stalls below the teacher, the stall rule's last branch applies: Phase 3 stops and Phase 4a starts.
+- **Stage 2b result (`easy7750`):** after the BC phase 76 / 75 / 76 / 74 / **78.5 (500)** / 75 / 74 / 74 / 77 / 76 %. Stall rule fired (best saved as `runs/stage2b_best_easy7750.pt`), so per the rules **Phase 3 ends and Phase 4a starts.**
+- **Phase 4a, step 1: memory and all three houses** (owner's decision: train all houses).
+  - **Env:**
+    - `cfg.house = -1` picks the agent's house per episode from the episode seed (deterministic; opponents are already random).
+    - The house is a one-hot in scalars 212-214 and in `info[8]`.
+    - Not a layout bump: shapes are unchanged and the new fields were zeros, so earlier checkpoints still load.
+  - **Model:** optional `LSTMCell` core (256) added residually through a zero-initialised projection, so a non-recurrent checkpoint starts with identical behaviour. `forward` returns the memory state; `forward_seq` replays a rollout.
+  - **Trainer:** minibatches are groups of whole environments; each env's T = 64 sequence is replayed from its rollout-start memory. `--recurrent`, `--house -1`.
+  - **Evaluation:** `evaluate.py` carries the memory, takes `--house`, and prints per-house win rates.
+  - Checked that sequence replay reproduces the rollout log-probs exactly (max difference 0.0, 32 envs × 64 steps, both model kinds).
+  - **Run `all_easy10500`:** `--recurrent --house -1 --init stage1_easy10500.pt --bc-steps 3e6 --bc-reg 1.0 --lr 1e-4`, finishing reward, 30M steps.
+    - Gate: ≥ 90 % overall on 144 games (teacher average ≈ 90 %).
+    - The real question is whether memory lets the agent beat its teacher for the first time; the per-house rates are compared with the teacher's 94 / 86 / 91 %.
+  - The BC-phase KL diagnostic can show huge values: the Atreides-trained model gives some Harkonnen/Ordos expert actions log-prob ≈ −44, and exp of the change overflows the estimate. It is not used by the BC loss.
 
 Reproduce Phase 3:
 ```sh
@@ -605,3 +621,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
   - Stall rule leads to Phase 4a.
 - v1.19 (2026-11-28): stage-2 stall recorded; remedy run `easy5k_bc2` (from `model_800`, BC again, `bc_reg` 1.0, lr 1e-4).
 - v1.20 (2026-11-28): stage-2 remedy stalled at a best of 59.7 %; credit step Easy at 7,750 (teacher 81 %, built-in 77 %, agent 66 %); `easy7750` run; Phase 4a is the fallback if it stalls.
+- v1.21 (2026-11-28): correction (the teacher wins 94 % at Easy 10,500, not 65 %; the agent never beat it); `easy7750` stalled at 78.5 %, so Phase 3 ends; Phase 4a step 1: LSTM memory + all three houses (`--house -1`, house one-hot, per-house evaluation); run `all_easy10500`.

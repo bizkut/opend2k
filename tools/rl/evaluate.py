@@ -22,6 +22,7 @@ def main():
     ap.add_argument("--envs", type=int, default=48)
     ap.add_argument("--difficulty", type=int, default=None, help="default: the training value")
     ap.add_argument("--credits", type=int, default=None, help="default: the training value")
+    ap.add_argument("--house", type=int, default=None, help="default: the training value; -1 = random per episode")
     ap.add_argument("--seed", type=int, default=900000001)
     ap.add_argument("--greedy", action="store_true", help="argmax actions instead of sampling")
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
@@ -33,25 +34,29 @@ def main():
     t = ck["args"]
     difficulty = t["difficulty"] if a.difficulty is None else a.difficulty
     credits = t["credits"] if a.credits is None else a.credits
+    house = t.get("house", 0) if a.house is None else a.house
     envs = min(a.envs, a.episodes)
-    env = VecEnv(map=t["map"], num_envs=envs, difficulty=difficulty, credits=credits, house=t["house"],
+    env = VecEnv(map=t["map"], num_envs=envs, difficulty=difficulty, credits=credits, house=house,
                  obs_size=t["obs_size"], grid=t["grid"], ticks_per_step=t["ticks_per_step"], max_ticks=t["max_ticks"],
                  seed=a.seed, shaping=0.0)
     check_stamps(ck, env.stamps, a.checkpoint)
-    model = Policy(ck["spec"]).to(a.device)
+    model = Policy(ck["spec"], recurrent=t.get("recurrent", False)).to(a.device)
     model.load_state_dict(ck["model"])
     model.eval()
     dev = torch.device(a.device)
 
     env.reset()
+    state = model.initial_state(envs, dev)
+    done = torch.zeros(envs, device=dev)
     results = []
     counting = np.ones(envs, bool)  # first episode of every env slot, then more until enough
     started = envs
     while len(results) < a.episodes:
         with torch.no_grad():
-            act, *_ = model(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev),
-                            torch.from_numpy(env.masks).to(dev), greedy=a.greedy)
+            act, *_, state = model(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev),
+                                   torch.from_numpy(env.masks).to(dev), greedy=a.greedy, state=state, done=done)
         env.step(act.cpu().numpy().astype(np.int32))
+        done = torch.from_numpy((env.terminated | env.truncated).astype(np.float32)).to(dev)
         for i in np.flatnonzero((env.terminated | env.truncated).astype(bool)):
             if not counting[i]:
                 continue
@@ -67,10 +72,17 @@ def main():
           f"lost {(o < 0).sum()}, truncated {(o == 0).sum()} of {len(o)} -> win rate {100 * (o > 0).mean():.0f} %")
     for k in ("ticks", "spice_harvested", "value_killed", "value_lost", "invalid_actions"):
         print(f"  mean {k}: {r[:, INFO.index(k)].mean():.0f}")
+    houses = r[:, INFO.index("house")].astype(int)
+    per_house = {}
+    for h, hn in enumerate(("Atreides", "Harkonnen", "Ordos")):
+        sel = houses == h
+        if sel.any():
+            per_house[hn] = {"episodes": int(sel.sum()), "won": int((o[sel] > 0).sum()), "win_rate": float((o[sel] > 0).mean())}
+            print(f"  {hn}: won {per_house[hn]['won']} of {per_house[hn]['episodes']} ({100 * per_house[hn]['win_rate']:.0f} %)")
     if a.json:
         print(json.dumps({"checkpoint": a.checkpoint, "greedy": a.greedy, "episodes": len(o),
                           "won": int((o > 0).sum()), "lost": int((o < 0).sum()), "truncated": int((o == 0).sum()),
-                          "win_rate": float((o > 0).mean()), "stamps": env.stamps}))
+                          "win_rate": float((o > 0).mean()), "houses": per_house, "stamps": env.stamps}))
     env.close()
 
 

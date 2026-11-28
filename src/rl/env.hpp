@@ -43,7 +43,7 @@ constexpr int kUnitItems = formats::kMaxUnitTypes;          // 60
 constexpr int kActionHeads = 5;
 constexpr int kPlanes = 22;
 constexpr int kScalars = 256;
-constexpr int kInfoSize = 8;
+constexpr int kInfoSize = 9;
 constexpr int kLayoutVersion = 1;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
 // Simulation sources this library was built from: "game:<tree> formats:<tree>[+dirty]" (cmake/RLRev.cmake).
 const char* engineRev();
@@ -70,20 +70,22 @@ constexpr int kCredits = 0, kCash = 1, kSpice = 2, kStorage = 3, kPowerOut = 4, 
               kOwnUnits = 46, kOwnBuildings = 47, kEnemyUnitsSeen = 48, kEnemyBuildingsSeen = 49,
               kUnitsPerType = 50,       // 60: Side::unitsExistPerType / 10
               kBuildingsPerGroup = 110, // 100: Side::buildingsExistPerGroup / 10
-              kMapWidth = 210, kMapHeight = 211;
+              kMapWidth = 210, kMapHeight = 211,
+              kHouse = 212;  // 3: one-hot of the agent's house (Atreides, Harkonnen, Ordos)
 }
 
 // info[kInfoSize], written on the step an episode ends (terminated or truncated).
 namespace info {
 constexpr int kReturn = 0, kLength = 1, kOutcome = 2 /* 1 won, -1 lost, 0 truncated */, kTicks = 3,
-              kInvalidActions = 4, kSpiceHarvested = 5, kValueKilled = 6, kValueLost = 7;
+              kInvalidActions = 4, kSpiceHarvested = 5, kValueKilled = 6, kValueLost = 7,
+              kHouse = 8;  // the agent's house that episode
 }
 
 struct EnvConfig {
     int ticksPerStep = 8;
     std::uint32_t maxTicks = 60000;  // truncation
     int difficulty = 0;              // built-in AI 0 easy / 1 normal / 2 hard
-    int house = 0;                   // agent house 0 Atreides / 1 Harkonnen / 2 Ordos
+    int house = 0;                   // agent house 0 Atreides / 1 Harkonnen / 2 Ordos; -1 = random per episode (from its seed)
     std::uint32_t credits = 5000;    // agent starting credits (the AI's follow the difficulty)
     int techLevel = 7;
     int grid = 16;                   // G
@@ -157,6 +159,7 @@ private:
     // Episode statistics.
     double return_ = 0, valueKilled_ = 0, valueLost_ = 0;
     int length_ = 0, invalid_ = 0;
+    int house_ = 0;  // the agent's house this episode
 };
 
 // N environments stepped on a thread pool. Episodes auto-reset: on the step an episode ends the

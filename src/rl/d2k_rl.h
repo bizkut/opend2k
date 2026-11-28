@@ -19,7 +19,7 @@ typedef struct d2k_cfg {
     int32_t ticks_per_step;   /* model ticks per decision (8) */
     uint32_t max_ticks;       /* truncation (60000) */
     int32_t difficulty;       /* built-in AI 0 easy, 1 normal, 2 hard */
-    int32_t house;            /* agent house 0 Atreides, 1 Harkonnen, 2 Ordos */
+    int32_t house;            /* agent house 0 Atreides, 1 Harkonnen, 2 Ordos; -1 random per episode */
     uint32_t credits;         /* agent starting credits (5000) */
     int32_t tech_level;       /* 7 */
     int32_t grid;             /* G: action grid G x G (16) */

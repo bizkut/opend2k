@@ -39,7 +39,8 @@ def parse():
     ap.add_argument("--total", type=float, default=50e6, help="agent steps")
     ap.add_argument("--difficulty", type=int, default=0)
     ap.add_argument("--credits", type=int, default=5000)
-    ap.add_argument("--house", type=int, default=0)
+    ap.add_argument("--house", type=int, default=0, help="agent house 0/1/2, -1 = random per episode")
+    ap.add_argument("--recurrent", action="store_true", help="LSTM memory over decisions (Phase 4a)")
     ap.add_argument("--obs-size", type=int, default=48)
     ap.add_argument("--grid", type=int, default=12)
     ap.add_argument("--ticks-per-step", type=int, default=8)
@@ -81,7 +82,7 @@ def main():
                  max_ticks=a.max_ticks, seed=a.seed * 100003, building_kill_bonus=a.building_kill_bonus,
                  time_penalty=a.time_penalty)
     spec = env.spec
-    model = Policy(spec).to(dev)
+    model = Policy(spec, recurrent=a.recurrent).to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr, eps=1e-5)
     done_steps, update = 0, 0
     if a.resume:
@@ -93,7 +94,11 @@ def main():
     elif a.init:
         ck = torch.load(a.init, map_location=dev)
         check_stamps(ck, env.stamps, a.init)
-        model.load_state_dict(ck["model"])
+        # A non-recurrent checkpoint into a recurrent model: the memory starts as a no-op
+        # (zero-initialised output projection), everything else is loaded.
+        missing, unexpected = model.load_state_dict(ck["model"], strict=False)
+        if unexpected or any(not k.startswith("core") for k in missing):
+            raise SystemExit(f"--init {a.init}: incompatible weights (missing {missing}, unexpected {unexpected})")
 
     N, T = a.envs, a.steps
     P = (T, N, spec["planes"], spec["obs_size"], spec["obs_size"])
@@ -108,6 +113,8 @@ def main():
     dones = torch.zeros((T, N), device=dev)
 
     env.reset()
+    state = model.initial_state(N, dev)
+    next_done = torch.zeros(N, device=dev)
     recent = deque(maxlen=200)  # (outcome, return, length, ticks, invalid)
     log = open(run / "log.csv", "a", newline="")
     writer = csv.writer(log)
@@ -120,7 +127,7 @@ def main():
         shaping = max(0.0, 1.0 - done_steps / a.anneal_shaping) if a.anneal_shaping > 0 else 1.0
         env.set_shaping(shaping)
         t0 = time.perf_counter()
-        next_done = torch.zeros(N, device=dev)
+        state0 = None if state is None else (state[0].clone(), state[1].clone())
         bc = done_steps < a.bc_steps
         bc_reg = 0.0 if bc or a.bc_reg_anneal <= 0 else a.bc_reg * max(0.0, 1.0 - (done_steps - a.bc_steps) / a.bc_reg_anneal)
         if not bc and done_steps - N * T < a.bc_steps:
@@ -133,7 +140,8 @@ def main():
             if bc or bc_reg > 0:
                 experts[t] = torch.from_numpy(env.scripted_actions()).to(dev)
             with torch.no_grad():
-                act, logp, _, v = model(planes[t], scalars[t], masks[t], experts[t] if bc else None)
+                act, logp, _, v, state = model(planes[t], scalars[t], masks[t], experts[t] if bc else None,
+                                               state=state, done=next_done)
             actions[t], logps[t], values[t] = act, logp, v
             env.step(act.cpu().numpy().astype(np.int32))
             rewards[t] = torch.from_numpy(env.rewards).to(dev)
@@ -141,10 +149,13 @@ def main():
             # observation, which the env kept before the auto-reset.
             trunc_idx = np.flatnonzero(env.truncated)
             if trunc_idx.size:
+                ti = torch.from_numpy(trunc_idx).to(dev)
                 with torch.no_grad():
                     fv = model.get_value(torch.from_numpy(env.final_planes[trunc_idx]).to(dev),
-                                         torch.from_numpy(env.final_scalars[trunc_idx]).to(dev))
-                rewards[t, torch.from_numpy(trunc_idx).to(dev)] += a.gamma * fv
+                                         torch.from_numpy(env.final_scalars[trunc_idx]).to(dev),
+                                         None if state is None else (state[0][ti], state[1][ti]),
+                                         torch.zeros(len(trunc_idx), device=dev))
+                rewards[t, ti] += a.gamma * fv
             d = (env.terminated | env.truncated).astype(bool)
             next_done = torch.from_numpy(d.astype(np.float32)).to(dev)
             for i in np.flatnonzero(d):
@@ -157,7 +168,8 @@ def main():
         # GAE. Every episode end cuts the trace; truncated ones already carry gamma * V(final
         # observation) in their last reward (above).
         with torch.no_grad():
-            next_value = model.get_value(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev))
+            next_value = model.get_value(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev),
+                                         state, next_done)
             adv = torch.zeros_like(rewards)
             last = torch.zeros(N, device=dev)
             for t in reversed(range(T)):
@@ -168,35 +180,37 @@ def main():
                 adv[t] = last
             returns = adv + values
 
-        b_planes, b_scalars, b_masks = planes.flatten(0, 1), scalars.flatten(0, 1), masks.flatten(0, 1)
-        b_actions, b_logps, b_experts = actions.flatten(0, 1), logps.flatten(0, 1), experts.flatten(0, 1)
-        b_adv, b_ret, b_val = adv.flatten(), returns.flatten(), values.flatten()
-        B = N * T
-        mb = B // a.minibatches
+        # Minibatches are groups of whole environments, so the memory replays each env's
+        # sequence from its state at the start of the rollout.
         clipfracs, kl = [], torch.tensor(0.0)
+        envs_per_mb = max(1, N // a.minibatches)
         for _ in range(a.epochs):
-            perm = torch.randperm(B, device=dev)
-            for s in range(0, B, mb):
-                idx = perm[s: s + mb]
-                _, newlogp, ent, newv = model(b_planes[idx], b_scalars[idx], b_masks[idx], b_actions[idx])
-                ratio = (newlogp - b_logps[idx]).exp()
+            perm = torch.randperm(N, device=dev)
+            for s in range(0, N, envs_per_mb):
+                e = perm[s: s + envs_per_mb]
+                st = None if state0 is None else (state0[0][e], state0[1][e])
+                newlogp, ent, newv = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e], actions[:, e],
+                                                       dones[:, e], st)
+                old = logps[:, e]
+                ratio = (newlogp - old).exp()
                 with torch.no_grad():
-                    kl = ((ratio - 1) - (newlogp - b_logps[idx])).mean()
+                    kl = ((ratio - 1) - (newlogp - old)).mean()
                     clipfracs.append(((ratio - 1).abs() > a.clip).float().mean().item())
-                madv = b_adv[idx]
+                madv = adv[:, e]
                 madv = (madv - madv.mean()) / (madv.std() + 1e-8)
                 if bc:  # the expert's actions: negative log-likelihood
                     pg = -newlogp.mean()
                 else:
                     pg = torch.max(-madv * ratio, -madv * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
-                v_loss = 0.5 * ((newv - b_ret[idx]) ** 2).mean()
+                v_loss = 0.5 * ((newv - returns[:, e]) ** 2).mean()
                 entropy = ent.mean()
                 if bc:
                     loss = pg + a.vf * v_loss
                 else:
                     loss = pg - a.ent * entropy + a.vf * v_loss
                     if bc_reg > 0:
-                        _, expert_logp, _, _ = model(b_planes[idx], b_scalars[idx], b_masks[idx], b_experts[idx])
+                        expert_logp, _, _ = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e], experts[:, e],
+                                                              dones[:, e], st)
                         loss = loss - bc_reg * expert_logp.mean()
                 opt.zero_grad()
                 loss.backward()

@@ -25,7 +25,8 @@ PLANES = [
     "enemy_infantry", "enemy_vehicles", "enemy_aircraft", "enemy_unit_health", "enemy_unit_type",
     "enemy_building_health", "enemy_building_type", "placement", "crate",
 ]
-INFO = ["return", "length", "outcome", "ticks", "invalid_actions", "spice_harvested", "value_killed", "value_lost"]
+INFO = ["return", "length", "outcome", "ticks", "invalid_actions", "spice_harvested", "value_killed", "value_lost",
+        "house"]
 
 _REPO = Path(__file__).resolve().parents[3]
 
