@@ -3,7 +3,8 @@
 Status: **v1.32**: copying-only curriculum (owner's decision).
 - **Stage 1** (Easy 10,500): 89 % vs teacher 90 %.
 - **Stage 2** (Easy 5,000): 62.3 % vs teacher 65 %, promoted as `runs/stage2_all_easy5000.pt`.
-- **Stage 3** (Normal 10,500) training as `bc_normal10500`.
+- **Stage 3** (Normal 10,500): **40.7 % vs teacher 31 %**, the first clear win over the teacher, promoted as `runs/stage3_all_normal10500.pt`.
+- **Stage 4a** (Normal 7,500) training as `bc_normal7500`.
 
 This file is revised until the plan is agreed; the change log is at the bottom.
 
@@ -544,6 +545,13 @@ cmake --build build --target d2k_bench
     - Longer copying did not help: the checkpoints scatter between 52 and 62 %, with Harkonnen the most variable (38-60 %).
   - **Stage 3 (Normal at 10,500):** teacher **31 %** (132 / 262 / 38), built-in AI in our seat **21 %** (90 / 95 / 247), on 432 unbiased games. Gate ≥ 28 %.
     - Run `bc_normal10500`: `--init stage2_all_easy5000 --difficulty 1 --credits 10500 --house -1 --bc-steps 6e6 --total 6e6 --lr 5e-5`.
+    - **Result (432 games each, checkpoints 100-700):** 33.6 / **40.7** / 36.1 / 37.3 / 31.2 / 34.3 / 33.6 %. `model_200` (176 / 211 / 45; Atreides 37 / Harkonnen 36 / Ordos 47 %) is promoted as `runs/stage3_all_normal10500.pt`.
+    - **The agent beats its teacher by ~10 points**, beyond the ±2-3 points of noise; every checkpoint is ≥ the teacher.
+    - Hypothesis, not yet tested: sampling varies the teacher's deterministic play, which the Normal AI may exploit. Testing greedy vs sampled on the same games would show it.
+    - Longer copying again drifts down after ~1.5M steps.
+  - **Stage 4a (Normal at 7,500):** teacher **13 %** (58 / 342 / 32), built-in AI in our seat **6 %** (26 / 188 / 218), 432 games. Gate ≥ 10 %.
+    - Run `bc_normal7500`: `--init stage3_all_normal10500 --difficulty 1 --credits 7500 --house -1 --bc-steps 6e6 --total 6e6 --lr 5e-5`.
+    - Later steps: 6,250, then 5,000 (teacher 9 % at Normal 5,000, v1.18 measure).
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -764,3 +772,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.30 (2026-11-28): correction (training rates were not biased; the length weighting is reverted); the mismatch was mostly comparing checkpoint 1700 (train log 91 %) with 900 (eval 80 %); `all_v5/model_1700` = 85 %; PPO settles about 4 points below BC.
 - v1.31 (2026-11-28): copying-only stages (owner's decision); gate = within 3 points of the teacher; stage 2 `bc_easy5000` (gate ≥ 62 %).
 - v1.32 (2026-11-28): stage 2 promoted (62.3 % vs teacher 65 %); stage 3 Normal 10,500 (teacher 31 %, gate ≥ 28 %) `bc_normal10500`.
+- v1.33 (2026-11-29): stage 3 promoted (40.7 % vs teacher 31 %, first win over the teacher); stage 4a Normal 7,500 (teacher 13 %, gate ≥ 10 %) `bc_normal7500`.
