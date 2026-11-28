@@ -497,6 +497,10 @@ cmake --build build --target d2k_bench
     - `model_100` (still in BC): 144-game gate **92.4 %** (133 / 5 / 6). **On 432 games 85 %** (368 / 33 / 31; Atreides 83 / Harkonnen 82 / Ordos 90 %), the best confirmed agent so far; the teacher is at 91 %.
     - `model_300` agreement: verb 99.0 / building 99.1 / unit 100 / src 99.8 / **dst 68.9 %** (barely moved; NLL 0.80 → 0.74). Greedy on 144 games: **80 %** (Atreides 83 / Harkonnen 74 / Ordos 84 %), up from 58 %.
     - The target head is still the one imitation gap. A possible remaining cause is ties: the teacher's "nearest enemy building" is chosen per tile and then rounded to a cell. Next diagnosis: split dst agreement by case (visible enemy building vs mirror-of-base fallback).
+    - **PPO degrades the copied policy again:** BC checkpoints 100-300 scored 92.4 / 88.2 / 87.5 %; the first PPO checkpoints 77.1 / 82.6 %, with losses 5-6 → 12-21 per 144 games, even at `bc_reg` 0.97. Every run so far shows this pattern; the best agents come straight out of BC.
+- **Run `all_v5`:** longer BC, then cautious PPO.
+  - `--init all_v4/model_300 --bc-steps 6e6`, then PPO with `--lr 5e-5 --clip 0.1 --epochs 1` (5× smaller steps, tighter trust region, one pass per batch), `bc_reg` 1.0, finishing reward.
+  - Promotion only after a 432-game confirmation that beats the current best (85 %, `all_v4/model_100`).
 
 Reproduce Phase 3:
 ```sh
@@ -692,3 +696,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.24 (2026-11-28): `all_v2` stalled at 77 % (432 games); greedy play exposes a rare-head defect (Atreides/Harkonnen never build their factory); head-balanced imitation loss; run `all_v3`.
 - v1.25 (2026-11-28): balanced BC fixed the building head (98.9 %, greedy wins for all houses); target head gets distance/position inputs (`dst_logits`, `load_compatible`); run `all_v4`.
 - v1.26 (2026-11-28): `all_v4`: 85 % on 432 games (best confirmed so far; teacher 91 %), greedy 80 %; dst agreement still ≈ 69 %.
+- v1.27 (2026-11-28): PPO after BC degrades the policy (`all_v4` 92 → 77-83 % on 144 games); `all_v5` = longer BC (6M) + cautious PPO (lr 5e-5, clip 0.1, 1 epoch).
