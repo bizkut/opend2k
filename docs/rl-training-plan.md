@@ -1,6 +1,6 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.29**: stage 1 (Easy at 10,500, all houses) promoted: `runs/stage1_all_easy10500.pt`, **89 % on 432 unbiased games, level with the teacher's 90 %**. Train/eval mismatch explained and fixed (§11). Running: `ppo_pure`, which tests whether reward shaping is what makes PPO degrade the policy. This file is revised until the plan is agreed; the change log is at the bottom.
+Status: **v1.30**: stage 1 (Easy at 10,500, all houses) promoted: `runs/stage1_all_easy10500.pt`, **89 % on 432 games, level with the teacher's 90 %**. PPO after BC settles around 85 %, below BC, with or without reward shaping (`ppo_pure` running). This file is revised until the plan is agreed; the change log is at the bottom.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -523,12 +523,14 @@ cmake --build build --target d2k_bench
   1. Explain the train/eval mismatch.
   2. Diagnose Harkonnen (`imitation.py --house 1`).
   3. Then the next stage (Easy at 5,000, or Normal at 10,500 per curriculum v2).
-- **Train/eval mismatch explained.** Training's rolling win rate (last 200 finished episodes) is **completion-weighted**: a slot that wins in ~20k ticks finishes about twice as many games as one that loses in ~40k or times out at 60k.
-  - Modelled with `model_900`'s per-game rates (81 / 10 / 9 %), that weighting reports ~90 % wins, matching the logged 91 %. So PPO's degradation was real, and the training log hid it.
-  - The evaluators had a milder form of the same bias: they took the first N games to finish.
-  - **Fixes:**
-    - `evaluate.py` and `rl_env_test` now play a fixed number of games per env slot (432 = 72 × 6 and 24 × 18), all counted.
-    - `train.py` weights each recent episode by its length, which estimates per-game rates.
+- **Train/eval mismatch: correction (v1.30).** The v1.29 explanation was wrong.
+  - In steady state every env slot plays an i.i.d. sequence of games, so the last 200 finished training games are an unbiased sample. The length weighting added to `train.py` in v1.29 over-weighted long games: `ppo_pure`'s log read 61 / 15 / 25 % while its checkpoints evaluate at 84-86 %. It is reverted.
+  - The evaluator fix (a fixed number of games per slot) is still right but changes little: the first-N bias only arises when all slots start together and the evaluation stops early (`model_600`: 88.7 → 89 %).
+  - **The real mismatch was mostly comparing different checkpoints.**
+    - The 91 % training rate was logged at update ~1720, while the evaluations stopped at checkpoint 900 (80-81 %).
+    - Evaluated directly, `all_v5/model_1700` is **85 %** (368 / 27 / 37; Atreides 87 / Harkonnen 80 / Ordos 88 %).
+    - The remaining 85 % vs 91 % gap is training-time games played by slightly older policies plus ±2-3 points of noise on 200 games. Decisions use evaluation only.
+  - **What holds:** cautious PPO dips (80 % at 900), recovers to about 85 %, and does not reach the BC model's 89 %.
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -746,3 +748,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.27 (2026-11-28): PPO after BC degrades the policy (`all_v4` 92 → 77-83 % on 144 games); `all_v5` = longer BC (6M) + cautious PPO (lr 5e-5, clip 0.1, 1 epoch).
 - v1.28 (2026-11-28): stage 1 promoted for all houses (`all_v5/model_600`, 88.7 % on 432 games); PPO still degrades; train/eval mismatch noted; the gate runs on 432 games.
 - v1.29 (2026-11-28): train/eval mismatch = completion-weighted episode statistics; unbiased evaluation (fixed games per slot) and length-weighted training stats; stage 1 at 89 % ≈ teacher 90 %; Harkonnen's gap is the teacher's; `ppo_pure` tests reward shaping.
+- v1.30 (2026-11-28): correction (training rates were not biased; the length weighting is reverted); the mismatch was mostly comparing checkpoint 1700 (train log 91 %) with 900 (eval 80 %); `all_v5/model_1700` = 85 %; PPO settles about 4 points below BC.
