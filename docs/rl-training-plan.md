@@ -353,7 +353,11 @@ cmake --build build --target d2k_bench
     - Losses are **late**: median 38k ticks ≈ 25 game-min, not early rushes. They are games where the agent's lower income (−25 % spice) lets the richer AI out-build it.
     - Wins come early, when the agent's attack lands before the AI's economy pulls ahead.
     - Training is flat (49 / 46 / 48 % at checkpoints 100-300). Entropy is 0.57 and the teacher weight 0.38, so the policy stays close to the teacher's plan, which itself wins only 58 % here.
-  - **Decision point at ~10M steps:** if still flat, fine-tune with the teacher weight reduced (`--bc-reg 0.1`, from the best checkpoint) so PPO can move toward earlier, stronger attacks; otherwise continue.
+  - **Revised (review):** lowering the teacher weight was the wrong lever.
+    - The teacher, measured on 144 games at 5,000 credits, wins **84 / 42 / 18 (58 %)**, above the policy's 46-49 %, so here the anchor pulls the policy up, not down.
+    - `easy_ppo2` drifted when `bc_reg` fell.
+    - **New run `easy5k_bc`:** `--init stage1_easy10500.pt --credits 5000 --bc-steps 2e6`, i.e. 2M steps of pure behaviour cloning in the 5,000-credit setting, then PPO with `--bc-reg 0.5` (60M anneal) plus the finishing reward.
+    - The `easy5k` run (flat at 46-49 %) is stopped. Its gate also alerts at ≥ 60 % (above the teacher).
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
@@ -546,3 +550,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.14 (2026-11-28): stage 1 passed (92.4 %, `easy_ppo4/model_300`); stage 2 (Easy at 5,000) started at a 49 % baseline.
 - v1.15 (2026-11-28): stage-2 gate made explicit (pass ≥ 90 %, promote ≥ 70 % after a 5-checkpoint plateau, else go to Normal at 10,500 first).
 - v1.16 (2026-11-28): stage-2 diagnosis (losses late, −25 % spice; training flat at 46-49 %); decision rule at 10M steps.
+- v1.17 (2026-11-28): stage 2 restarted as `easy5k_bc` (BC at 5,000 credits, then PPO with `bc_reg` 0.5), since the teacher (58 % on 144 games) beats the policy there; the plan to cut `bc_reg` is dropped.
