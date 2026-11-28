@@ -401,6 +401,21 @@ cmake --build build --target d2k_bench
   - The teacher weight was still 0.43, so the decline is not the anneal drift seen in `easy_ppo2`.
   - **Remedy 1 (`easy5k_bc2`):** `--init easy5k_bc/model_800 --bc-steps 2e6 --bc-reg 1.0 --lr 1e-4 --total 25e6`, same anneals and finishing reward.
   - If it stalls below 68 %, the next step is lowering the credits (Easy at 7,750) per the stall rule.
+- **Remedy 1 result (`easy5k_bc2`, 144 games each, checkpoints 100-1300):** 49 / 49 / 47 / 53 / 43 / 48 / 52 / **59.7 (800)** / 55 / 55 / 51 / 51 / 48 %.
+  - The best checkpoint matched the teacher (58 %) but never reached the 68 % gate; the stall rule fired again.
+  - Best saved as `runs/stage2_best_easy5000.pt`.
+- **Credit step: Easy at 7,750** (144 games):
+
+  | Player in our seat | Won | Lost | Time limit | Win rate |
+  |---|---|---|---|---|
+  | Built-in AI | 111 | 4 | 29 | 77 % |
+  | Scripted teacher | 117 | 13 | 14 | 81 % |
+  | Agent (`stage2_best_easy5000.pt`) | 95 | 30 | 19 | 66 % |
+
+  - The agent trails both references whenever credits are tight.
+  - At 10,500 it beat the teacher by a wide margin (92 % vs 65 %), but at 7,750 and 5,000 it stays at or below it. Imitation of the teacher (whose decisions depend on timers the model cannot see, §11 greedy finding) appears to be the limit. Phase 4a's LSTM targets exactly that.
+  - **Run `easy7750`:** `--init stage2_best_easy5000.pt --credits 7750 --bc-steps 2e6 --bc-reg 1.0 --lr 1e-4 --total 25e6`. Gate: ≥ 90 % (teacher + 10).
+  - If this step also stalls below the teacher, the stall rule's last branch applies: Phase 3 stops and Phase 4a starts.
 
 Reproduce Phase 3:
 ```sh
@@ -589,3 +604,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
   - Hard at 10,500 targets ≥ 25 %; Hard at 5,000 moves to Phase 4a/5.
   - Stall rule leads to Phase 4a.
 - v1.19 (2026-11-28): stage-2 stall recorded; remedy run `easy5k_bc2` (from `model_800`, BC again, `bc_reg` 1.0, lr 1e-4).
+- v1.20 (2026-11-28): stage-2 remedy stalled at a best of 59.7 %; credit step Easy at 7,750 (teacher 81 %, built-in 77 %, agent 66 %); `easy7750` run; Phase 4a is the fallback if it stalls.
