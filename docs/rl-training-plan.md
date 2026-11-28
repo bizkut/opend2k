@@ -336,6 +336,9 @@ cmake --build build --target d2k_bench
     - A typical finished game earns about +0.8 for buildings destroyed.
     - The time penalty costs about −0.25 for a 2,500-decision win and −0.75 when the game hits the limit, so finishing pays.
   - Evaluation is unaffected: `evaluate.py` scores win / loss / truncation only.
+- **Stage 1 passed** (Easy at 10,500): `easy_ppo4/model_300` (2.5M fine-tune steps with the finishing reward) won **133, lost 6, truncated 5 of 144 (92.4 %)**. Time-limit games fell from 12 to 5. Saved as `runs/stage1_easy10500.pt`.
+  - **Stage 2 (Easy at the original 5,000)** starts from it: the same model wins only **70 / 59 / 15 (49 %)** at 5,000 credits, so the starting-credit gap matters. For comparison: the scripted teacher 58 %, the built-in AI on side 0 42 % (48 games, §11).
+  - Run `easy5k`: `--init stage1_easy10500.pt --credits 5000`, the same anneals and finishing reward, 30M steps; gated on 144 games.
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
@@ -525,3 +528,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
   `easy_ppo2/model_600`: 42/48 won, 0 lost (87.5 %) vs Easy at 10,500.
 - v1.12 (2026-11-28): `easy_ppo2` drift found (88 % → 83 % on 144 games as `bc_reg` decayed); `easy_ppo3` restarted from `model_600` with a 3× slower anneal; gate on 144 games; fallback rule.
 - v1.13 (2026-11-28): `easy_ppo3` plateau at 89.6 %, its remaining gap time-limit games; non-annealed finishing reward (`building_kill_bonus`, `time_penalty`) added to the env and C ABI; `easy_ppo4` fine-tunes from `model_1100`.
+- v1.14 (2026-11-28): stage 1 passed (92.4 %, `easy_ppo4/model_300`); stage 2 (Easy at 5,000) started at a 49 % baseline.
