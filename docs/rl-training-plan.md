@@ -1,6 +1,6 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.12**: Phases 0-2 are done (§10, §11). Phase 3 is training in `tools/rl/runs/easy_ppo3`, restarted from `easy_ppo2/model_600` (88 % vs Easy at 10,500) with a 3× slower teacher/shaping anneal, because `easy_ppo2` drifted down as the teacher faded. Phase 4a (§12) is planned; §13 is done. This file is revised until the plan is agreed; the change log is at the bottom.
+Status: **v1.28**: stage 1 (Easy at 10,500, all three houses) promoted: `runs/stage1_all_easy10500.pt` = `all_v5/model_600`, **88.7 % on 432 games** (teacher 91 %). No training is running. Open items: the train/eval mismatch in PPO, and Harkonnen's weaker 81 %. This file is revised until the plan is agreed; the change log is at the bottom.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -501,6 +501,28 @@ cmake --build build --target d2k_bench
 - **Run `all_v5`:** longer BC, then cautious PPO.
   - `--init all_v4/model_300 --bc-steps 6e6`, then PPO with `--lr 5e-5 --clip 0.1 --epochs 1` (5× smaller steps, tighter trust region, one pass per batch), `bc_reg` 1.0, finishing reward.
   - Promotion only after a 432-game confirmation that beats the current best (85 %, `all_v4/model_100`).
+- **`all_v5` results (432 games each):**
+
+  | Checkpoint | Phase | Win rate | Atreides | Harkonnen | Ordos |
+  |---|---|---|---|---|---|
+  | 100 | BC | 86.3 % | | | |
+  | 200 | BC | 88.4 % | | | |
+  | 300 | BC | 87.0 % | | | |
+  | 400 | BC | 85.6 % | | | |
+  | 500 | BC | 87.0 % | | | |
+  | **600** | BC | **88.7 %** (383 / 21 / 28) | 90 % | 81 % | 95 % |
+  | 700 | BC | 87.7 % | | | |
+  | 800 | PPO | 83.3 % | | | |
+  | 900 | PPO | 79.9 % | | | |
+
+  - Cautious PPO (lr 5e-5, clip 0.1, 1 epoch) still degrades the policy: losses 21 → 50 per 432 games.
+  - Meanwhile the training-time rollouts reported 91 % won / 6 % lost, an **unexplained train/eval mismatch** to resolve before PPO results can be trusted.
+  - The 144-game gate on seeds 910000001 read 7-9 points high twice (92.4 → 85, 95.1 → 86); the gate now evaluates 432 games on seeds 920000001 directly.
+- **Stage 1 promoted (owner's decision):** `all_v5/model_600` → `runs/stage1_all_easy10500.pt`, 88.7 % vs the teacher's 91 % (the 90 % gate is waived: within 2.3 points of the teacher, which caps imitation). Run stopped.
+- **Next:**
+  1. Explain the train/eval mismatch.
+  2. Diagnose Harkonnen (`imitation.py --house 1`).
+  3. Then the next stage (Easy at 5,000, or Normal at 10,500 per curriculum v2).
 
 Reproduce Phase 3:
 ```sh
@@ -697,3 +719,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.25 (2026-11-28): balanced BC fixed the building head (98.9 %, greedy wins for all houses); target head gets distance/position inputs (`dst_logits`, `load_compatible`); run `all_v4`.
 - v1.26 (2026-11-28): `all_v4`: 85 % on 432 games (best confirmed so far; teacher 91 %), greedy 80 %; dst agreement still ≈ 69 %.
 - v1.27 (2026-11-28): PPO after BC degrades the policy (`all_v4` 92 → 77-83 % on 144 games); `all_v5` = longer BC (6M) + cautious PPO (lr 5e-5, clip 0.1, 1 epoch).
+- v1.28 (2026-11-28): stage 1 promoted for all houses (`all_v5/model_600`, 88.7 % on 432 games); PPO still degrades; train/eval mismatch noted; the gate runs on 432 games.
