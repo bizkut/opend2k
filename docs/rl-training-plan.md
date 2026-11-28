@@ -7,7 +7,7 @@ Status: **v1.32**: copying-only curriculum (owner's decision).
 - **Stage 4a** (Normal 7,500): **20.1 % vs teacher 13 %**, promoted as `runs/stage4a_all_normal7500.pt`.
 - **Stage 4b** (Normal 6,250): 13.9 % vs teacher 13 %, promoted as `runs/stage4b_all_normal6250.pt`.
 - **Stage 4c** (Normal 5,000, the original credits): **18.8 % vs teacher 15 %**, promoted as `runs/stage4c_all_normal5000.pt`. The built-in AI in our seat wins 3 % here.
-- **Next: Hard.** At 10,500 the teacher wins 7 % and the built-in AI 1 %, so copying cannot reach the 25 % target. Owner to decide between copying first and moving to Phase 4a/5.
+- **Stage 5** (Hard 10,500): copying first (owner's decision), training as `bc_hard10500`. Teacher 7 %, built-in AI 1 %; gate ≥ 4 % (within 3 points of the teacher). Phase 4a/5 is next if copying tops out near the teacher.
 
 This file is revised until the plan is agreed; the change log is at the bottom.
 
@@ -569,6 +569,7 @@ cmake --build build --target d2k_bench
   - **Normal stages complete:** the agent wins about one game in five against Normal at the original 5,000 credits, where the game's own AI in our seat wins 3 %.
   - **Stage 5 reference (Hard at 10,500, 432 games):** teacher **7 %** (30 / 388 / 14), built-in AI **1 %** (5 / 316 / 111).
     - Copying can at best land a few points above the teacher, so the curriculum-v2 target of ≥ 25 % is out of reach without Phase 4a/5.
+    - **Run `bc_hard10500`:** `--init stage4c_all_normal5000 --difficulty 2 --credits 10500 --house -1 --bc-steps 6e6 --total 6e6 --lr 5e-5`. Gate ≥ 4 %.
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -793,3 +794,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.34 (2026-11-29): stage 4a promoted (20.1 % vs teacher 13 %); stage 4b Normal 6,250 (teacher 13 %, gate ≥ 10 %) `bc_normal6250`.
 - v1.35 (2026-11-29): stage 4b promoted (13.9 % vs teacher 13 %); stage 4c Normal 5,000 (teacher 15 %, gate ≥ 12 %) `bc_normal5000`.
 - v1.36 (2026-11-29): stage 4c promoted (18.8 % vs teacher 15 % at Normal 5,000); Normal stages complete; Hard reference measured (teacher 7 %, built-in 1 %); stage 5 approach awaits the owner's decision.
+- v1.37 (2026-11-29): stage 5 Hard 10,500 by copying (owner's decision), `bc_hard10500`, gate ≥ 4 %.
