@@ -339,6 +339,10 @@ cmake --build build --target d2k_bench
 - **Stage 1 passed** (Easy at 10,500): `easy_ppo4/model_300` (2.5M fine-tune steps with the finishing reward) won **133, lost 6, truncated 5 of 144 (92.4 %)**. Time-limit games fell from 12 to 5. Saved as `runs/stage1_easy10500.pt`.
   - **Stage 2 (Easy at the original 5,000)** starts from it: the same model wins only **70 / 59 / 15 (49 %)** at 5,000 credits, so the starting-credit gap matters. For comparison: the scripted teacher 58 %, the built-in AI on side 0 42 % (48 games, §11).
   - Run `easy5k`: `--init stage1_easy10500.pt --credits 5000`, the same anneals and finishing reward, 30M steps; gated on 144 games.
+  - **Stage-2 gate (revised):** at 5,000 credits the agent starts with less money than the Easy AI (7,000), so 90 % may not be reachable. Gates, on 144 games:
+    - **pass** at ≥ 90 %;
+    - **promote anyway** at ≥ 70 % (clearly above the scripted teacher's 58 % and the built-in AI's 42 % in the same seat) once the best result has not improved for 5 consecutive checkpoints.
+  - If even 70 % is not reached by the end of the run, Normal is trained at the equal-credit setting (10,500) first, and 5,000-credit play is revisited after Normal.
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
@@ -529,3 +533,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.12 (2026-11-28): `easy_ppo2` drift found (88 % → 83 % on 144 games as `bc_reg` decayed); `easy_ppo3` restarted from `model_600` with a 3× slower anneal; gate on 144 games; fallback rule.
 - v1.13 (2026-11-28): `easy_ppo3` plateau at 89.6 %, its remaining gap time-limit games; non-annealed finishing reward (`building_kill_bonus`, `time_penalty`) added to the env and C ABI; `easy_ppo4` fine-tunes from `model_1100`.
 - v1.14 (2026-11-28): stage 1 passed (92.4 %, `easy_ppo4/model_300`); stage 2 (Easy at 5,000) started at a 49 % baseline.
+- v1.15 (2026-11-28): stage-2 gate made explicit (pass ≥ 90 %, promote ≥ 70 % after a 5-checkpoint plateau, else go to Normal at 10,500 first).
