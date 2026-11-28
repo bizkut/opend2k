@@ -470,7 +470,7 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 | `cmake/RL.cmake` + `D2K_BUILD_RL` option (default OFF; configure with `-DD2K_BUILD_RL=ON`) | ✅ top-level diff is one `option` + `include` |
 | Stamps: `layout_version`, `engine_rev`, `data_hash` (SHA-256 of every loaded file) in spec and checkpoints; `train.py` / `evaluate.py` refuse a layout mismatch and warn on engine/data changes (`d2k_rl/stamps.py`) | ✅ |
 | `tools/rl/canary.py` + `canary.json` baseline (engine `game:14f0947fc9f0 formats:f0c3b7470149`) | ✅ |
-| Upstream PR for the engine hooks (commit `5c23f5b`) | waiting for the owner's approval |
+| Upstream PR for the engine hooks (commit `5c23f5b`) | **not submitted** (owner's decision). `main` tracks `origin/main` (upstream), so `git pull --rebase` takes upstream updates. `branch.main.pushRemote = fork`, so `git push` goes to `bizkut/opend2k` (`--force-with-lease` after a rebase) |
 | **Final-observation copy**: optional `final_planes` / `final_scalars` buffers. `train.py` adds γ·V(final obs) to a truncated episode's last reward; `rl_env_test` checks it | ✅ |
 | Gymnasium adapter: **not now**. Add only if we want third-party RL libraries or to publish the env. Reasons:<br>• our trainer doesn't need it;<br>• off-the-shelf algorithms ignore our verb-conditioned masks;<br>• it is one more upstream API (1.0 → 1.1 already changed autoreset semantics) to track. | — |
 
