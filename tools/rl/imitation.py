@@ -23,15 +23,17 @@ def main():
     ap.add_argument("--envs", type=int, default=64)
     ap.add_argument("--steps", type=int, default=1500)
     ap.add_argument("--seed", type=int, default=930000001)
+    ap.add_argument("--house", type=int, default=None, help="default: the training value")
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     a = ap.parse_args()
     dev = torch.device(a.device)
     ck = torch.load(a.checkpoint, map_location=dev)
     t = ck["args"]
-    env = VecEnv(map=t["map"], num_envs=a.envs, house=t.get("house", 0), credits=t["credits"],
-                 difficulty=t["difficulty"], obs_size=t["obs_size"], grid=t["grid"], seed=a.seed)
+    env = VecEnv(map=t["map"], num_envs=a.envs, house=t.get("house", 0) if a.house is None else a.house,
+                 credits=t["credits"], difficulty=t["difficulty"], obs_size=t["obs_size"], grid=t["grid"],
+                 seed=a.seed)
     m = Policy(ck["spec"], recurrent=t.get("recurrent", False)).to(dev)
-    m.load_state_dict(ck["model"])
+    m.load_compatible(ck["model"])  # earlier model versions evaluate unchanged
     m.eval()
     env.reset()
     N = a.envs
@@ -50,10 +52,9 @@ def main():
             verb = ex[:, 0]
             mb, mu, ms, md = torch.split(rows[ar, verb], [m.NB, m.NU, m.cells, m.cells], 1)
             c = m.ctx(torch.cat([h, m.verb_emb(verb)], 1))
-            src_map = F.one_hot(ex[:, 3], m.cells).float().view(N, 1, m.G, m.G)
             heads = [_Head(m.verb(h), mk[:, : m.V]), _Head(m.building(c), mb), _Head(m.unit(c), mu),
                      _Head(m.src(F.relu(f + m.src_film(c)[:, :, None, None])).flatten(1), ms),
-                     _Head(m.dst(torch.cat([F.relu(f + m.dst_film(c)[:, :, None, None]), src_map], 1)).flatten(1), md)]
+                     _Head(m.dst_logits(F.relu(f + m.dst_film(c)[:, :, None, None]), ex[:, 3]), md)]
             for i, hd in enumerate(heads):
                 u = hd.used.float()
                 hit = (hd.logp_all.argmax(-1) == ex[:, i]).float()

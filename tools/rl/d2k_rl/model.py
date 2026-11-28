@@ -72,7 +72,13 @@ class Policy(nn.Module):
         self.src_film = nn.Linear(256, w)
         self.src = nn.Conv2d(w, 1, 1)
         self.dst_film = nn.Linear(256, w)
-        self.dst = nn.Sequential(nn.Conv2d(w + 1, 32, 1), nn.ReLU(), nn.Conv2d(32, 1, 1))
+        # Target head input: the cell features, the source cell (one-hot), each cell's distance to
+        # the source cell and its x / y position (all in grid units / G). With those a per-cell
+        # rule can express "nearest enemy building to the squad" or "opposite the own base"; the
+        # cell features alone cannot measure distance to the source.
+        self.dst = nn.Sequential(nn.Conv2d(w + 4, 32, 1), nn.ReLU(), nn.Conv2d(32, 1, 1))
+        ys, xs = torch.meshgrid(torch.arange(G, dtype=torch.float32), torch.arange(G, dtype=torch.float32), indexing="ij")
+        self.register_buffer("cell_xy", torch.stack([xs, ys]).flatten(1), persistent=False)  # (2, G*G)
         for m in (self.verb, self.building, self.unit):
             nn.init.orthogonal_(m.weight, 0.01)
             nn.init.zeros_(m.bias)
@@ -116,11 +122,12 @@ class Policy(nn.Module):
         are evaluated instead of sampled. Recurrent models need `state` and `done`."""
         f, h = self.encode(planes, scalars)
         h, state = self._core(h, state, done)
-        return (*self._heads(f, h, masks, actions, greedy), state)
+        return (*self._heads(f, h, masks, actions, greedy)[:4], state)
 
-    def forward_seq(self, planes, scalars, masks, actions, dones, state):
+    def forward_seq(self, planes, scalars, masks, actions, dones, state, per_head: bool = False):
         """Evaluate a (T, B, ...) sequence from memory `state`: encodes all T*B observations at
-        once, runs the memory over T, then the heads. Returns log-prob, entropy, value (T, B)."""
+        once, runs the memory over T, then the heads. Returns log-prob, entropy, value (T, B);
+        with `per_head`, the log-prob is (T, B, 5) per head plus a (T, B, 5) used mask."""
         T, B = planes.shape[:2]
         f, h = self.encode(planes.flatten(0, 1), scalars.flatten(0, 1))
         if self.recurrent:
@@ -130,7 +137,9 @@ class Policy(nn.Module):
                 o, state = self._core(h[t], state, dones[t])
                 outs.append(o)
             h = torch.stack(outs).flatten(0, 1)
-        _, logp, ent, value = self._heads(f, h, masks.flatten(0, 1), actions.flatten(0, 1), False)
+        _, logp, ent, value, head_logp, head_used = self._heads(f, h, masks.flatten(0, 1), actions.flatten(0, 1), False)
+        if per_head:
+            return head_logp.view(T, B, 5), head_used.view(T, B, 5), ent.view(T, B), value.view(T, B)
         return logp.view(T, B), ent.view(T, B), value.view(T, B)
 
     def _heads(self, f, h, masks, actions, greedy):
@@ -147,6 +156,7 @@ class Policy(nn.Module):
             out[:, 0] = d.sample(greedy)
         verb = out[:, 0]
         logp, ent = d.log_prob(verb), d.entropy()
+        head_logp, head_used = [logp], [d.used]
 
         mb, mu, ms, md = torch.split(rows[ar, verb], [self.NB, self.NU, self.cells, self.cells], 1)
         c = self.ctx(torch.cat([h, self.verb_emb(verb)], 1))
@@ -156,13 +166,51 @@ class Policy(nn.Module):
             hd = _Head(logits, mask)
             if sample:
                 out[:, k] = hd.sample(greedy)
-            logp = logp + hd.log_prob(out[:, k])
+            lp = hd.log_prob(out[:, k])
+            logp = logp + lp
+            head_logp.append(lp)
+            head_used.append(hd.used)
             ent = ent + hd.entropy()
 
         head(self.building(c), mb, 1)
         head(self.unit(c), mu, 2)
         head(self.src(F.relu(f + self.src_film(c)[:, :, None, None])).flatten(1), ms, 3)
-        src_map = F.one_hot(out[:, 3], self.cells).float().view(B, 1, self.G, self.G)
-        fd = F.relu(f + self.dst_film(c)[:, :, None, None])
-        head(self.dst(torch.cat([fd, src_map], 1)).flatten(1), md, 4)
-        return out, logp, ent, value
+        head(self.dst_logits(F.relu(f + self.dst_film(c)[:, :, None, None]), out[:, 3]), md, 4)
+        return out, logp, ent, value, torch.stack(head_logp, -1), torch.stack(head_used, -1).float()
+
+    def dst_logits(self, fd: torch.Tensor, src: torch.Tensor) -> torch.Tensor:
+        """Target-cell logits (B, G*G) from the FiLM-ed cell features and the source cell index."""
+        B, G = fd.shape[0], self.G
+        src_xy = self.cell_xy[:, src].T  # (B, 2)
+        rel = self.cell_xy.unsqueeze(0) - src_xy.unsqueeze(-1)  # (B, 2, G*G)
+        dist = rel.norm(dim=1, keepdim=True) / G
+        src_map = F.one_hot(src, self.cells).float().unsqueeze(1)
+        xy = (self.cell_xy / G).unsqueeze(0).expand(B, -1, -1)
+        extra = torch.cat([src_map, dist, xy], 1).view(B, 4, G, G)
+        return self.dst(torch.cat([fd, extra], 1)).flatten(1)
+
+    def load_compatible(self, state: dict) -> list[str]:
+        """Load a checkpoint from an earlier model version: missing memory weights stay at their
+        no-op initialisation, and weights whose input dimension grew (the target head's extra
+        input channels) are copied into the leading part with the new inputs zeroed, so the
+        loaded model behaves exactly like the old one. Returns the keys that were adapted."""
+        own = self.state_dict()
+        adapted, load = [], {}
+        for k, v in state.items():
+            if k not in own:
+                raise ValueError(f"unexpected weight {k}")
+            if own[k].shape == v.shape:
+                load[k] = v
+            elif own[k].dim() == v.dim() and own[k].shape[0] == v.shape[0] and own[k].shape[2:] == v.shape[2:] \
+                    and own[k].shape[1] > v.shape[1]:
+                w = torch.zeros_like(own[k])
+                w[:, : v.shape[1]] = v
+                load[k] = w
+                adapted.append(k)
+            else:
+                raise ValueError(f"incompatible weight {k}: {tuple(v.shape)} vs {tuple(own[k].shape)}")
+        missing = [k for k in own if k not in load]
+        if any(not k.startswith("core") for k in missing):
+            raise ValueError(f"missing weights {missing}")
+        self.load_state_dict(load, strict=False)
+        return adapted

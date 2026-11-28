@@ -29,6 +29,15 @@ from d2k_rl.stamps import check as check_stamps
 RUNS = Path(__file__).resolve().parent / "runs"
 
 
+def imitation_nll(head_logp: torch.Tensor, head_used: torch.Tensor) -> torch.Tensor:
+    """Negative log-likelihood of the expert's actions, balanced over the action heads: each head's
+    NLL is averaged over the decisions that use it, then the heads are summed. A plain mean over
+    decisions lets the rare heads (which building, about 1 % of decisions; the attack target)
+    drown in the common ones - the cause of the wrong-factory failure in v1.23 (plan §11)."""
+    per_head = -(head_logp * head_used).sum((0, 1)) / head_used.sum((0, 1)).clamp(min=1.0)
+    return per_head.sum()
+
+
 def parse():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", default="run")
@@ -94,11 +103,14 @@ def main():
     elif a.init:
         ck = torch.load(a.init, map_location=dev)
         check_stamps(ck, env.stamps, a.init)
-        # A non-recurrent checkpoint into a recurrent model: the memory starts as a no-op
-        # (zero-initialised output projection), everything else is loaded.
-        missing, unexpected = model.load_state_dict(ck["model"], strict=False)
-        if unexpected or any(not k.startswith("core") for k in missing):
-            raise SystemExit(f"--init {a.init}: incompatible weights (missing {missing}, unexpected {unexpected})")
+        # Earlier model versions load with their behaviour unchanged: memory weights start as a
+        # no-op, grown inputs (the target head's distance / position channels) start at zero.
+        try:
+            adapted = model.load_compatible(ck["model"])
+        except ValueError as err:
+            raise SystemExit(f"--init {a.init}: {err}")
+        if adapted:
+            print(f"--init: adapted {adapted} (new inputs start at zero)", flush=True)
 
     N, T = a.envs, a.steps
     P = (T, N, spec["planes"], spec["obs_size"], spec["obs_size"])
@@ -189,8 +201,9 @@ def main():
             for s in range(0, N, envs_per_mb):
                 e = perm[s: s + envs_per_mb]
                 st = None if state0 is None else (state0[0][e], state0[1][e])
-                newlogp, ent, newv = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e], actions[:, e],
-                                                       dones[:, e], st)
+                head_logp, head_used, ent, newv = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e],
+                                                                    actions[:, e], dones[:, e], st, per_head=True)
+                newlogp = head_logp.sum(-1)
                 old = logps[:, e]
                 ratio = (newlogp - old).exp()
                 with torch.no_grad():
@@ -198,8 +211,8 @@ def main():
                     clipfracs.append(((ratio - 1).abs() > a.clip).float().mean().item())
                 madv = adv[:, e]
                 madv = (madv - madv.mean()) / (madv.std() + 1e-8)
-                if bc:  # the expert's actions: negative log-likelihood
-                    pg = -newlogp.mean()
+                if bc:  # the expert's actions (they are the actions taken): head-balanced NLL
+                    pg = imitation_nll(head_logp, head_used)
                 else:
                     pg = torch.max(-madv * ratio, -madv * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
                 v_loss = 0.5 * ((newv - returns[:, e]) ** 2).mean()
@@ -209,9 +222,9 @@ def main():
                 else:
                     loss = pg - a.ent * entropy + a.vf * v_loss
                     if bc_reg > 0:
-                        expert_logp, _, _ = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e], experts[:, e],
-                                                              dones[:, e], st)
-                        loss = loss - bc_reg * expert_logp.mean()
+                        expert_hl, expert_hu, _, _ = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e],
+                                                                       experts[:, e], dones[:, e], st, per_head=True)
+                        loss = loss + bc_reg * imitation_nll(expert_hl, expert_hu)
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), a.max_grad_norm)

@@ -476,6 +476,23 @@ cmake --build build --target d2k_bench
   - **Run `all_v2`:** from scratch (new layout), non-recurrent (the teacher no longer has hidden state), `--house -1 --credits 10500 --bc-steps 4e6 --bc-reg 1.0`, finishing reward, 30M steps.
   - **Check after BC:** `tools/rl/imitation.py` (per-head NLL and argmax agreement with the teacher); the expectation is close to 100 % agreement.
   - The canary was re-baselined for layout 2 and the new teacher.
+- **`all_v2` result:** copying alone 54-71 %; PPO lifted the 144-game gate to 84 % (`model_900`), then it stalled (900-1500).
+  - On 432 games: **77 % sampled** (Atreides 73 / Harkonnen 82 / Ordos 76 %).
+  - **Greedy: 30 %**, but split by house: Atreides 4 %, Harkonnen 2 %, Ordos 82 %.
+- **Cause: the rare building head.** Agreement with the teacher was verb 99 %, src 97 %, unit 100 %, building ≈ 60 %, dst ≈ 50 %.
+  - Traced Atreides games: the teacher builds template #35 (a factory) ~70× and 1,755 units. The greedy agent never picks #35; it builds power instead (562 vs 374) and produces 71 units.
+  - Ordos' factory (#37) is learned, hence the house split. Sampling masks the defect by chance.
+  - The building head is used on ~1 % of decisions, so a plain mean NLL gives it almost no weight.
+- **Fix: head-balanced imitation loss** (`train.py: imitation_nll`). Each head's NLL is averaged over the decisions that use it, then the heads are summed. It is used for BC and for the `bc_reg` expert term.
+  - **Run `all_v3`:** `--init all_v2/model_900 --bc-steps 3e6 --bc-reg 1.0`, otherwise as `all_v2`.
+  - Acceptance: building / dst agreement well above 90 % (`imitation.py`), and greedy play winning for all three houses.
+- **`all_v3` after balanced BC** (`model_300`): agreement verb 98.9 %, **building 98.9 %** (was ≈ 60 %), unit 100 %, src 99.7 %, **dst 67.9 %**.
+  - Greedy on 144 games: 58 % (Atreides 42 / Harkonnen 80 / Ordos 48 %); before it was 30 % with Atreides 4 and Harkonnen 2 %. The factory defect is gone.
+  - Sampled 144-game gate: 74 / 72 / **83** / 76 % (checkpoints 100-400).
+- **Target head given distance / position inputs** (`model.py: dst_logits`).
+  - The target head's 1×1 convolutions scored each cell from its own features plus a one-hot of the source cell, so it could not measure distance to the squad. It now also gets each cell's distance to the source cell and its x / y position (all / G).
+  - `Policy.load_compatible` loads earlier checkpoints with the new input weights at zero. Checked: the loaded model's target logits equal the old model's exactly (max difference 0.0). `train.py --init`, `evaluate.py` and `imitation.py` use it.
+  - **Run `all_v4`:** `--init all_v3/model_300 --bc-steps 3e6 --bc-reg 1.0`, otherwise as before.
 
 Reproduce Phase 3:
 ```sh
@@ -668,3 +685,5 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.21 (2026-11-28): correction (the teacher wins 94 % at Easy 10,500, not 65 %; the agent never beat it); `easy7750` stalled at 78.5 %, so Phase 3 ends; Phase 4a step 1: LSTM memory + all three houses (`--house -1`, house one-hot, per-house evaluation); run `all_easy10500`.
 - v1.22 (2026-11-28): the memory run tops out at 79 % on 432 games (teacher 90 %); 432-game confirmation is required for promotion; per-head imitation diagnosis finds the teacher's private timers as the cause; proposed fix (observable teacher + order-recency plane).
 - v1.23 (2026-11-28): observable teacher (order-recency plane, layout 2, repair after attacks when credits > 2,000): 91 / 80 / 65 % at 10,500 / 7,750 / 5,000; `imitation.py`; run `all_v2` from scratch; canary re-baselined.
+- v1.24 (2026-11-28): `all_v2` stalled at 77 % (432 games); greedy play exposes a rare-head defect (Atreides/Harkonnen never build their factory); head-balanced imitation loss; run `all_v3`.
+- v1.25 (2026-11-28): balanced BC fixed the building head (98.9 %, greedy wins for all houses); target head gets distance/position inputs (`dst_logits`, `load_compatible`); run `all_v4`.

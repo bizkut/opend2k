@@ -41,7 +41,7 @@ def main():
                  seed=a.seed, shaping=0.0)
     check_stamps(ck, env.stamps, a.checkpoint)
     model = Policy(ck["spec"], recurrent=t.get("recurrent", False)).to(a.device)
-    model.load_state_dict(ck["model"])
+    model.load_compatible(ck["model"])  # earlier model versions evaluate unchanged
     model.eval()
     dev = torch.device(a.device)
 
