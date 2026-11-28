@@ -396,6 +396,11 @@ cmake --build build --target d2k_bench
     - otherwise lower the credits by one smaller step (half the gap);
     - if it still stalls, stop Phase 3 and start Phase 4a.
   - Every stage starts with `--init` from the previous stage's promoted model and keeps the finishing reward.
+- **Stage 2 stall (`easy5k_bc`, 144 games each):**
+  - After the BC phase: 42 / 42 / 53 / 43 / 51 / 45 / 53 / **57 (800)** / 49 / 39 / 42 / 44 / 50 % at checkpoints 100-1300. Five checkpoints past the best did not beat it, so the stall rule fires.
+  - The teacher weight was still 0.43, so the decline is not the anneal drift seen in `easy_ppo2`.
+  - **Remedy 1 (`easy5k_bc2`):** `--init easy5k_bc/model_800 --bc-steps 2e6 --bc-reg 1.0 --lr 1e-4 --total 25e6`, same anneals and finishing reward.
+  - If it stalls below 68 %, the next step is lowering the credits (Easy at 7,750) per the stall rule.
 
 Reproduce Phase 3:
 ```sh
@@ -583,3 +588,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
   - Normal goes before credit cuts; credits are lowered in steps.
   - Hard at 10,500 targets ≥ 25 %; Hard at 5,000 moves to Phase 4a/5.
   - Stall rule leads to Phase 4a.
+- v1.19 (2026-11-28): stage-2 stall recorded; remedy run `easy5k_bc2` (from `model_800`, BC again, `bc_reg` 1.0, lr 1e-4).
