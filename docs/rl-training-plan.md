@@ -207,7 +207,7 @@ const char* d2k_last_error(void);
 | **0. Bench** ✅ | `d2k_rl` SDL-free loader; `d2k_bench` CLI: skirmish, built-in AI on both sides, tick to the end | Done: §10 |
 | **1. Env core** ✅ | `src/rl/env.{hpp,cpp}` (`Env`, `VecEnv` thread pool), C ABI, `tests/rl_env_test.cpp` | Done: §11 |
 | **2. Python** ✅ | `tools/rl` (uv project): `ctypes` `VecEnv`, `smoke.py` | Done: §11 |
-| **3. PPO vs AI** (running) | `tools/rl/train.py` + `d2k_rl/model.py`; curriculum: AI Easy at agent credits 10,500 → 5,000 → Normal → Hard on `2PLAY10` | Win rate > 90 % vs Easy, then > 50 % vs Hard, on held-out seeds |
+| **3. PPO vs AI** (running) | `tools/rl/train.py` + `d2k_rl/model.py`; curriculum and gates revised in v1.18 (§11 "Curriculum v2") | Relative gates: beat the scripted teacher and the built-in AI in the same seat, on 144 held-out games |
 | **4. Generalize** | all MP maps, all 3 houses, randomized setup | Win rate vs Hard across maps |
 | **4a. Entity interface (AlphaStar-style)** | §12: entity list observation, unit-selection and target pointer heads, full command set, transformer entity encoder | §12 acceptance |
 | **5. Self-play** | per-side visibility plane, AlphaStar-style league (main agent, past checkpoints, exploiters, built-in AI), Elo tracking | Monotone Elo; still beats built-in Hard |
@@ -361,14 +361,41 @@ cmake --build build --target d2k_bench
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
-- **Next curriculum steps** (each evaluated with `evaluate.py` on held-out seeds):
-  1. Easy at 10,500 credits
-  2. Easy at 5,000
-  3. Normal at 10,500
-  4. Normal at 5,000
-  5. Hard
+- **Curriculum v2 (v1.18), based on reference win rates.** 144 games each on 2PLAY10, as side 0; the scripted teacher and the built-in AI play the agent's seat:
 
-  Promote a stage at ≥ 90 % (Easy) / ≥ 50 % (Hard) on 48 held-out episodes; the next stage starts with `--init` from the previous model.
+  | Opponent | Agent credits | Built-in AI in our seat | Scripted teacher | Agent so far |
+  |---|---|---|---|---|
+  | Easy | 10,500 | — | 65 % (48 games) | **92.4 %** (stage 1 passed) |
+  | Easy | 5,000 | 42 % (48 games) | 58 % | 57 % (`easy5k_bc/model_800`, running) |
+  | Normal | 10,500 | 17 % | 39 % | — |
+  | Normal | 5,000 | 1 % | 9 % | — |
+  | Hard | 10,500 | 1 % | 5 % | — |
+  | Hard | 5,000 | 0 % | 1 % | — |
+
+  **What it means:**
+  - The old Phase 3 target (> 50 % vs Hard) is out of reach for this interface and recipe.
+    - The original game's own AI, sitting in our seat, wins 0-1 % against Hard.
+    - The teacher wins 1-5 % there, so copying it gives almost nothing to start from.
+    - Pure PPO from scratch never discovered the economy (§11).
+  - The credit jump 10,500 → 5,000 is a large difficulty step, about as big as Easy → Normal.
+
+  **Stages:**
+
+  | # | Opponent | Agent credits | Promote at (144 games) |
+  |---|---|---|---|
+  | 1 | Easy | 10,500 | ≥ 90 % ✅ |
+  | 2 | Easy | 5,000 | ≥ 70 %, or ≥ teacher + 10 points (68 %) once flat for 5 checkpoints |
+  | 3 | Normal | 10,500 | ≥ teacher + 15 (≥ 54 %) |
+  | 4 | Normal | 7,500 → 5,000, credits lowered in steps of 1,250 as each step passes the same relative gate | ≥ teacher + 15 at each step |
+  | 5 | Hard | 10,500 | ≥ 25 %, i.e. 5× the teacher; stretch goal ≥ 50 % |
+
+  **Rules:**
+  - Hard at 5,000 (the original setup) is no longer a Phase 3 gate. It moves to Phase 4a / 5 (per-unit control, memory, self-play), where the agent no longer depends on a teacher that loses.
+  - **If a stage stalls** (no gain over 5 consecutive checkpoints, below its gate):
+    - first, raise the teacher weight / add a BC phase in that setting, if the teacher beats the agent there;
+    - otherwise lower the credits by one smaller step (half the gap);
+    - if it still stalls, stop Phase 3 and start Phase 4a.
+  - Every stage starts with `--init` from the previous stage's promoted model and keeps the finishing reward.
 
 Reproduce Phase 3:
 ```sh
@@ -551,3 +578,8 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.15 (2026-11-28): stage-2 gate made explicit (pass ≥ 90 %, promote ≥ 70 % after a 5-checkpoint plateau, else go to Normal at 10,500 first).
 - v1.16 (2026-11-28): stage-2 diagnosis (losses late, −25 % spice; training flat at 46-49 %); decision rule at 10M steps.
 - v1.17 (2026-11-28): stage 2 restarted as `easy5k_bc` (BC at 5,000 credits, then PPO with `bc_reg` 0.5), since the teacher (58 % on 144 games) beats the policy there; the plan to cut `bc_reg` is dropped.
+- v1.18 (2026-11-28): curriculum v2. Measured the teacher and built-in AI vs Normal/Hard at 10,500/5,000: Hard is 0-5 % for both, Normal at 5,000 is 1-9 %.
+  - Gates become relative to the teacher.
+  - Normal goes before credit cuts; credits are lowered in steps.
+  - Hard at 10,500 targets ≥ 25 %; Hard at 5,000 moves to Phase 4a/5.
+  - Stall rule leads to Phase 4a.
