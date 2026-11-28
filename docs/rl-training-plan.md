@@ -1,6 +1,6 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.11**: Phases 0-2 are done (§10, §11). Phase 3 (BC + regularised PPO vs the built-in AI) is training in `tools/rl/runs/easy_ppo2`; `model_600` reaches 87.5 % vs Easy at 10,500 (gate 90 %). Phase 4a (AlphaStar-style entity interface, §12) is planned. The §13 upstream-compatibility work is done except the upstream PR. This file is revised until the plan is agreed; the change log is at the bottom.
+Status: **v1.12**: Phases 0-2 are done (§10, §11). Phase 3 is training in `tools/rl/runs/easy_ppo3`, restarted from `easy_ppo2/model_600` (88 % vs Easy at 10,500) with a 3× slower teacher/shaping anneal, because `easy_ppo2` drifted down as the teacher faded. Phase 4a (§12) is planned; §13 is done. This file is revised until the plan is agreed; the change log is at the bottom.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -324,6 +324,11 @@ cmake --build build --target d2k_bench
   - 4k agent-steps/s, because the regulariser costs one extra forward pass.
 - **Episode end fixed:** episodes now end when the frontend would end the game (`gameEndState() != None || gameOver()`). Before, they ended on `gameOver()` alone. The skirmish rules set `lose_` independently of `gameOver_`, so with a third side alive (sandworms) a wiped-out agent could run on to truncation and be logged as outcome 0 instead of a loss. On 2PLAY10 the bench and scripted results are unchanged. `easy_ppo` was resumed from its update-220 checkpoint on the fixed env.
 - **`easy_ppo2`** (corrected rewards, v1.7; init `easy_bc/model_300.pt`): `model_100.pt` (0.8M PPO steps) vs AI Easy at 10,500 credits on 48 held-out seeds: **35 won, 7 lost, 6 truncated (73 %)**, up from 65 % for the BC model. Stage gate: 90 %.
+- **Drift as the teacher fades** (`easy_ppo2`, gate log over 48 games each): 500/600 = 87.5 %, 700 = 83 %, 800 = 79 %.
+  - The decline matched `bc_reg` 0.5 → 0.29. A larger sample on other seeds (144 games each) confirmed it: `model_600` **126 won, 8 lost, 10 truncated (88 %)**; `model_800` 120 / 8 / 16 (83 %). The drop is in time-limit games, not losses.
+  - **Change:** `easy_ppo3` = `--init easy_ppo2/model_600 --bc-reg 0.5 --bc-reg-anneal 60e6 --anneal-shaping 60e6 --total 30e6`, so the teacher and shaping fade 3× slower.
+  - The gate now evaluates on **144** held-out games (seeds from 910000001), because 48 games are too noisy (±6 points) to judge a 90 % threshold.
+  - Fallback if `easy_ppo3` also plateaus below 90 %: accept `model_600` for the next stage and address the time-limit games through the reward (destroying the last enemy buildings) instead.
 - **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
   - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
   - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
@@ -511,3 +516,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
   - `tools/rl/canary.py` with its baseline.
 
   `easy_ppo2/model_600`: 42/48 won, 0 lost (87.5 %) vs Easy at 10,500.
+- v1.12 (2026-11-28): `easy_ppo2` drift found (88 % → 83 % on 144 games as `bc_reg` decayed); `easy_ppo3` restarted from `model_600` with a 3× slower anneal; gate on 144 games; fallback rule.
