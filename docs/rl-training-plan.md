@@ -711,6 +711,9 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 - Action vector: `[verb, building, unit, src, dst, target, sel_0..sel_127]` (6 + E int32). Masks add a target row and a select row per verb.
 - **Teacher equivalence:** the teacher issues `sel_attack_move` with exactly the units its old squad order moved. Acceptance: identical results on the paired games (Hard 10,500: 25 / 396 / 11; Normal 5,000: 74 / 334 / 24).
 - **Then:** BC through the entity heads from the stage checkpoints (layout-2 weights load where shapes match), re-running the copying curriculum to check nothing is lost. Milestone 2 adds the focus-fire micro scenario and RL.
+- **Equivalence results (paired games, seed 930000001):** the layout-3 teacher equals the layout-2 teacher exactly in all four settings checked: Easy 10,500 380 / 20 / 32, Normal 10,500 144 / 243 / 45, Normal 5,000 74 / 334 / 24, Hard 10,500 25 / 396 / 11. Easy 10,500 is the richest setting (most own units), so entity ordering and the E = 128 cut do not change play.
+- **Layout-2 checkpoints stay measurable:** a worktree of `e5d0a36` (last layout-2 commit) builds the old library, and its own `tools/rl` evaluates old checkpoints on the same games (the engine is unchanged, so seeds give the same games). Stage 1 there: **378 / 21 / 33 = 87.5 %** (teacher 88.0 %).
+- **Milestone 1 gate:** the entity-interface BC model within 3 points of stage 1 on these paired games, i.e. **≥ 84.5 %**, judged after a fresh-seed re-score of the selected checkpoint.
 
 ## 13. Staying compatible with upstream OpenD2K
 
@@ -836,3 +839,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.39 (2026-11-29): paired comparison (teacher, built-in AI and agent on the same fresh 432 games); only Normal 10,500 (+9) and probably Normal 7,500 (+5) beat the teacher; Easy 5,000 is 4.4 points below it; `rl_env_test --seed/--envs`.
 - v1.40 (2026-11-29): status bullets use the paired numbers; stage 2 is 4.4 points behind the teacher on paired games, outside its gate.
 - v1.41 (2026-11-29): Phase 4a milestone 1 started (owner: next phase): layout 3 entity list (E = 128), Bernoulli unit selection, target pointer, `sel_*` verbs; teacher re-expressed with identical play.
+- v1.42 (2026-11-29): layout-3 teacher identical to layout 2 in all four settings incl. Easy 10,500; stage 1 paired reference 87.5 % (layout-2 worktree); milestone 1 gate ≥ 84.5 %.
