@@ -13,7 +13,7 @@ extern "C" {
 
 /* Version of the observation / mask / action layout (planes, scalars, masks, action heads and
  * their meaning). Bump on any change that makes trained policies incompatible. */
-#define D2K_RL_LAYOUT_VERSION 2
+#define D2K_RL_LAYOUT_VERSION 3
 
 typedef struct d2k_cfg {
     int32_t ticks_per_step;   /* model ticks per decision (8) */
@@ -33,13 +33,14 @@ typedef struct d2k_cfg {
 
 typedef struct d2k_spec {
     int32_t num_envs;
-    int32_t verbs, building_items, unit_items, grid, cells;  /* action heads: verb, building, unit, src cell, dst cell */
+    int32_t verbs, building_items, unit_items, grid, cells;
     int32_t action_heads;      /* int32 actions per env */
     int32_t planes, obs_size;  /* uint8 planes [planes][obs_size][obs_size] per env */
     int32_t scalars;           /* float32 per env */
-    int32_t mask_size;         /* uint8 per env: verbs, then verbs x (building + unit + cells + cells) */
+    int32_t mask_size;         /* verbs + verbs * (building + unit + 2*cells + 2*max_entities) */
     int32_t info_size;         /* float32 per env */
     int32_t layout_version;    /* D2K_RL_LAYOUT_VERSION of the library */
+    int32_t max_entities, entity_features;
 } d2k_spec;
 
 typedef struct d2k_buffers {
@@ -51,11 +52,14 @@ typedef struct d2k_buffers {
     uint8_t* truncated;
     float* info;  /* return, length, outcome (1 won / -1 lost / 0 truncated), ticks, invalid actions,
                      spice harvested, value killed, value lost; set on the step an episode ends */
-    /* Optional (NULL = not wanted): the final observation of an episode that ended on this step,
-     * written before the auto-reset overwrites planes/scalars (bootstrap of truncated episodes).
-     * Same layout as planes / scalars; rows of envs whose episode did not end are left alone. */
+    /* Final observations are independently optional, written before auto-reset.
+     * Rows of environments whose episode did not end are left alone. */
     uint8_t* final_planes;
     float* final_scalars;
+    float* entities;             /* required: [N][max_entities][entity_features] */
+    uint8_t* entity_mask;        /* required: [N][max_entities] */
+    float* final_entities;       /* optional, same shape as entities */
+    uint8_t* final_entity_mask;  /* optional, same shape as entity_mask */
 } d2k_buffers;
 
 typedef struct d2k_vec d2k_vec;
@@ -72,7 +76,9 @@ void d2k_vec_spec(const d2k_vec* vec, d2k_spec* spec);
 /* SHA-256 (hex) over the game data the vec loaded (rules tables, DATA.R16, map, _SPAWN.MIS, TILEATR). */
 const char* d2k_vec_data_hash(const d2k_vec* vec);
 int32_t d2k_vec_reset(d2k_vec* vec, const d2k_buffers* out);
-/* actions: int32 [num_envs][action_heads]. Episodes auto-reset. */
+/* actions: int32 [num_envs][action_heads], per row
+ * [verb, building, unit, src, dst, target, select_0 .. select_(max_entities-1)].
+ * Episodes auto-reset. */
 int32_t d2k_vec_step(d2k_vec* vec, const int32_t* actions, const d2k_buffers* out);
 void d2k_vec_set_shaping(d2k_vec* vec, float shaping);
 /* FNV-1a 64 of the env's world state (determinism checks). */

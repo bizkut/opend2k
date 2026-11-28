@@ -28,8 +28,9 @@ int32_t fail(const std::exception& e) {
 }
 
 Buffers buffersOf(const d2k_buffers* b) {
-    return {b->planes, b->scalars,   b->masks, b->rewards, b->terminated, b->truncated,
-            b->info,   b->final_planes, b->final_scalars};
+    return {b->planes, b->scalars, b->masks, b->rewards, b->terminated, b->truncated,
+            b->info, b->final_planes, b->final_scalars, b->entities, b->entity_mask,
+            b->final_entities, b->final_entity_mask};
 }
 
 }  // namespace
@@ -107,12 +108,15 @@ void d2k_vec_spec(const d2k_vec* vec, d2k_spec* s) {
     s->mask_size = v.maskSize();
     s->info_size = kInfoSize;
     s->layout_version = kLayoutVersion;
+    s->max_entities = kMaxEntities;
+    s->entity_features = kEntityFeatures;
 }
 
 const char* d2k_vec_data_hash(const d2k_vec* vec) { return vec->env->dataHash().c_str(); }
 
 int32_t d2k_vec_reset(d2k_vec* vec, const d2k_buffers* out) {
     try {
+        if (!out || !out->entities || !out->entity_mask) throw std::invalid_argument("entities and entity_mask are required");
         vec->env->reset(buffersOf(out));
         return 0;
     } catch (const std::exception& e) {
@@ -122,6 +126,7 @@ int32_t d2k_vec_reset(d2k_vec* vec, const d2k_buffers* out) {
 
 int32_t d2k_vec_step(d2k_vec* vec, const int32_t* actions, const d2k_buffers* out) {
     try {
+        if (!out || !out->entities || !out->entity_mask) throw std::invalid_argument("entities and entity_mask are required");
         vec->env->step(actions, buffersOf(out));
         return 0;
     } catch (const std::exception& e) {

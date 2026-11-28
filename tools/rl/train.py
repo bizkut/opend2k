@@ -34,7 +34,8 @@ def imitation_nll(head_logp: torch.Tensor, head_used: torch.Tensor) -> torch.Ten
     NLL is averaged over the decisions that use it, then the heads are summed. A plain mean over
     decisions lets the rare heads (which building, about 1 % of decisions; the attack target)
     drown in the common ones - the cause of the wrong-factory failure in v1.23 (plan §11)."""
-    per_head = -(head_logp * head_used).sum((0, 1)) / head_used.sum((0, 1)).clamp(min=1.0)
+    used = (head_used > 0).float()
+    per_head = -((head_logp / head_used.clamp(min=1)) * used).sum((0, 1)) / used.sum((0, 1)).clamp(min=1.0)
     return per_head.sum()
 
 
@@ -102,23 +103,24 @@ def main():
         done_steps, update = ck["steps"], ck["update"]
     elif a.init:
         ck = torch.load(a.init, map_location=dev)
-        check_stamps(ck, env.stamps, a.init)
-        # Earlier model versions load with their behaviour unchanged: memory weights start as a
-        # no-op, grown inputs (the target head's distance / position channels) start at zero.
+        check_stamps(ck, env.stamps, a.init, allow_layout_mismatch=True)
+        # Matching weights initialise the shared policy; new heads start fresh.
         try:
             adapted = model.load_compatible(ck["model"])
         except ValueError as err:
             raise SystemExit(f"--init {a.init}: {err}")
         if adapted:
-            print(f"--init: adapted {adapted} (new inputs start at zero)", flush=True)
+            print(f"--init: adapted {adapted}", flush=True)
 
     N, T = a.envs, a.steps
     P = (T, N, spec["planes"], spec["obs_size"], spec["obs_size"])
     planes = torch.zeros(P, dtype=torch.uint8, device=dev)
     scalars = torch.zeros((T, N, spec["scalars"]), device=dev)
+    entities = torch.zeros((T, N, spec["max_entities"], spec["entity_features"]), device=dev)
+    entity_masks = torch.zeros((T, N, spec["max_entities"]), dtype=torch.bool, device=dev)
     masks = torch.zeros((T, N, spec["mask_size"]), dtype=torch.uint8, device=dev)
-    actions = torch.zeros((T, N, 5), dtype=torch.long, device=dev)
-    experts = torch.zeros((T, N, 5), dtype=torch.long, device=dev)
+    actions = torch.zeros((T, N, spec["action_heads"]), dtype=torch.long, device=dev)
+    experts = torch.zeros_like(actions)
     logps = torch.zeros((T, N), device=dev)
     values = torch.zeros((T, N), device=dev)
     rewards = torch.zeros((T, N), device=dev)
@@ -147,12 +149,14 @@ def main():
         for t in range(T):
             planes[t] = torch.from_numpy(env.planes).to(dev)
             scalars[t] = torch.from_numpy(env.scalars).to(dev)
+            entities[t] = torch.from_numpy(env.entities).to(dev)
+            entity_masks[t] = torch.from_numpy(env.entity_mask).to(dev)
             masks[t] = torch.from_numpy(env.masks).to(dev)
             dones[t] = next_done
             if bc or bc_reg > 0:
                 experts[t] = torch.from_numpy(env.scripted_actions()).to(dev)
             with torch.no_grad():
-                act, logp, _, v, state = model(planes[t], scalars[t], masks[t], experts[t] if bc else None,
+                act, logp, _, v, state = model(planes[t], scalars[t], masks[t], entities[t], entity_masks[t], experts[t] if bc else None,
                                                state=state, done=next_done)
             actions[t], logps[t], values[t] = act, logp, v
             env.step(act.cpu().numpy().astype(np.int32))
@@ -165,6 +169,8 @@ def main():
                 with torch.no_grad():
                     fv = model.get_value(torch.from_numpy(env.final_planes[trunc_idx]).to(dev),
                                          torch.from_numpy(env.final_scalars[trunc_idx]).to(dev),
+                                         torch.from_numpy(env.final_entities[trunc_idx]).to(dev),
+                                         torch.from_numpy(env.final_entity_mask[trunc_idx]).to(dev),
                                          None if state is None else (state[0][ti], state[1][ti]),
                                          torch.zeros(len(trunc_idx), device=dev))
                 rewards[t, ti] += a.gamma * fv
@@ -181,6 +187,7 @@ def main():
         # observation) in their last reward (above).
         with torch.no_grad():
             next_value = model.get_value(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev),
+                                         torch.from_numpy(env.entities).to(dev), torch.from_numpy(env.entity_mask).to(dev),
                                          state, next_done)
             adv = torch.zeros_like(rewards)
             last = torch.zeros(N, device=dev)
@@ -202,6 +209,7 @@ def main():
                 e = perm[s: s + envs_per_mb]
                 st = None if state0 is None else (state0[0][e], state0[1][e])
                 head_logp, head_used, ent, newv = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e],
+                                                                    entities[:, e], entity_masks[:, e],
                                                                     actions[:, e], dones[:, e], st, per_head=True)
                 newlogp = head_logp.sum(-1)
                 old = logps[:, e]
@@ -223,6 +231,7 @@ def main():
                     loss = pg - a.ent * entropy + a.vf * v_loss
                     if bc_reg > 0:
                         expert_hl, expert_hu, _, _ = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e],
+                                                                       entities[:, e], entity_masks[:, e],
                                                                        experts[:, e], dones[:, e], st, per_head=True)
                         loss = loss + bc_reg * imitation_nll(expert_hl, expert_hu)
                 opt.zero_grad()

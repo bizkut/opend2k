@@ -14,11 +14,12 @@ void ScriptedPolicy::act(const Buffers& obs, std::int32_t* actions) {
 
 void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     const int G = grid_, C = cells_, S = obsSize_;
-    const int A = kBuildingItems + kUnitItems + 2 * C;
+    const int A = kBuildingItems + kUnitItems + 2 * C + 2 * kMaxEntities;
     const std::size_t plane = static_cast<std::size_t>(S) * S;
     const std::uint8_t* vm = obs.masks + static_cast<std::size_t>(e) * maskSize_;
     const float* sc = obs.scalars + static_cast<std::size_t>(e) * kScalars;
     const std::uint8_t* planes = obs.planes + static_cast<std::size_t>(e) * kPlanes * plane;
+    const float* entities = obs.entities + static_cast<std::size_t>(e) * kMaxEntities * kEntityFeatures;
     auto row = [&](int verb) { return vm + kVerbs + static_cast<std::size_t>(verb) * A; };
     auto src = [&](int verb) { return row(verb) + kBuildingItems + kUnitItems; };
     auto dst = [&](int verb) { return src(verb) + C; };
@@ -112,15 +113,23 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     for (int t = 0; t < T_.unitCount; ++t)
         if (T_.units[t].primaryWeapon >= 0 && T_.units[t].specialBehavior == 0)
             armed += int(sc[scalar::kUnitsPerType + t] * 10 + 0.5f);
-    if (vm[kSquadAttackMove] && armed >= 10) {
-        const std::uint8_t* m = src(kSquadAttackMove);
+    if (vm[kSelAttackMove] && armed >= 10) {
+        const std::uint8_t* select = dst(kSelAttackMove) + C + kMaxEntities;
+        auto inCell = [&](int j, int c) {
+            const float* ent = entities + j * kEntityFeatures;
+            int x = int(ent[entity::kX] * S + 0.5f), y = int(ent[entity::kY] * S + 0.5f);
+            int ec = std::clamp(y * G / mapH_, 0, G - 1) * G + std::clamp(x * G / mapW_, 0, G - 1);
+            return ec == c;
+        };
         // Pacing from the observation: a cell's squad is sent again only once the order-recency
         // plane shows no order from that cell for kOrderRecencyMax decisions (255).
         const std::uint8_t* rec = planes + kPlaneOrderRecency * plane;
         const std::uint8_t* eb = planes + kPlaneEnemyBuildingHealth * plane;
         for (int c = 0; c < C; ++c) {
             const int x0 = (c % G) * mapW_ / G, y0 = (c / G) * mapH_ / G;
-            if (!m[c] || rec[static_cast<std::size_t>(y0) * S + x0] < 255) continue;
+            bool present = false;
+            for (int j = 0; j < kMaxEntities && !present; ++j) present = select[j] && inCell(j, c);
+            if (!present || rec[static_cast<std::size_t>(y0) * S + x0] < 255) continue;
             double sx, sy;
             cellCentre(c, sx, sy);
             double tx = mapW_ - 1 - bx, ty = mapH_ - 1 - by;  // the mirror of the own base
@@ -131,8 +140,8 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
                         const double d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
                         if (d < bd) bd = d, tx = x, ty = y;
                     }
-            a[0] = kSquadAttackMove;
-            a[3] = c;
+            a[0] = kSelAttackMove;
+            for (int j = 0; j < kMaxEntities; ++j) if (select[j]) a[6 + j] = inCell(j, c);
             a[4] = std::clamp(int(ty) * G / mapH_, 0, G - 1) * G + std::clamp(int(tx) * G / mapW_, 0, G - 1);
             return;
         }

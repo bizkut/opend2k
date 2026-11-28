@@ -17,6 +17,7 @@ __all__ = ["VecEnv", "default_data_dir", "find_library", "VERBS", "PLANES", "INF
 VERBS = [
     "noop", "build_building", "place_building", "build_unit", "upgrade", "squad_move",
     "squad_attack_move", "deploy_mcv", "sell", "repair", "special_weapon",
+    "sel_move", "sel_attack_move", "sel_attack", "sel_stop",
 ]
 PLANES = [
     "on_map", "drive", "walk", "build", "spice", "shroud",
@@ -63,7 +64,7 @@ class _Cfg(C.Structure):
 class _Spec(C.Structure):
     _fields_ = [(n, C.c_int32) for n in (
         "num_envs", "verbs", "building_items", "unit_items", "grid", "cells", "action_heads",
-        "planes", "obs_size", "scalars", "mask_size", "info_size", "layout_version")]
+        "planes", "obs_size", "scalars", "mask_size", "info_size", "layout_version", "max_entities", "entity_features")]
 
 
 class _Buffers(C.Structure):
@@ -71,6 +72,8 @@ class _Buffers(C.Structure):
         ("planes", C.c_void_p), ("scalars", C.c_void_p), ("masks", C.c_void_p), ("rewards", C.c_void_p),
         ("terminated", C.c_void_p), ("truncated", C.c_void_p), ("info", C.c_void_p),
         ("final_planes", C.c_void_p), ("final_scalars", C.c_void_p),
+        ("entities", C.c_void_p), ("entity_mask", C.c_void_p),
+        ("final_entities", C.c_void_p), ("final_entity_mask", C.c_void_p),
     ]
 
 
@@ -135,10 +138,12 @@ class VecEnv:
         n, S = s.num_envs, s.obs_size
         self.num_envs = n
         self.cells = s.cells
-        self.arg_size = s.building_items + s.unit_items + 2 * s.cells
-        self.head_sizes = (s.verbs, s.building_items, s.unit_items, s.cells, s.cells)
+        self.arg_size = s.building_items + s.unit_items + 2 * s.cells + 2 * s.max_entities
+        self.head_sizes = (s.verbs, s.building_items, s.unit_items, s.cells, s.cells, s.max_entities)
         self.planes = np.zeros((n, s.planes, S, S), np.uint8)
         self.scalars = np.zeros((n, s.scalars), np.float32)
+        self.entities = np.zeros((n, s.max_entities, s.entity_features), np.float32)
+        self.entity_mask = np.zeros((n, s.max_entities), np.bool_)
         self.masks = np.zeros((n, s.mask_size), np.uint8)
         self.rewards = np.zeros(n, np.float32)
         self.terminated = np.zeros(n, np.uint8)
@@ -148,9 +153,16 @@ class VecEnv:
         # are stale): value bootstrap of truncated episodes.
         self.final_planes = np.zeros_like(self.planes)
         self.final_scalars = np.zeros_like(self.scalars)
+        self.final_entities = np.zeros_like(self.entities)
+        self.final_entity_mask = np.zeros_like(self.entity_mask)
+        self.obs = {"planes": self.planes, "scalars": self.scalars, "masks": self.masks,
+                    "entities": self.entities, "entity_mask": self.entity_mask}
+        self.final_obs = {"planes": self.final_planes, "scalars": self.final_scalars,
+                          "entities": self.final_entities, "entity_mask": self.final_entity_mask}
         self._buf = _Buffers(*(a.ctypes.data for a in (
             self.planes, self.scalars, self.masks, self.rewards, self.terminated, self.truncated, self.info,
-            self.final_planes, self.final_scalars)))
+            self.final_planes, self.final_scalars, self.entities, self.entity_mask,
+            self.final_entities, self.final_entity_mask)))
         # What a checkpoint must match: the obs/action layout (hard), the simulation sources and
         # the game data (soft: the policy still runs, but the game may play differently).
         self.stamps = {
@@ -171,9 +183,9 @@ class VecEnv:
         return self.planes, self.scalars, self.masks
 
     def step(self, actions: np.ndarray):
-        """actions: int32 (num_envs, 5) = verb, building, unit, src cell, dst cell."""
+        """actions: int32 (num_envs, action_heads), including target and selection bits."""
         a = np.ascontiguousarray(actions, dtype=np.int32)
-        assert a.shape == (self.num_envs, len(self.head_sizes)), a.shape
+        assert a.shape == (self.num_envs, self.spec["action_heads"]), a.shape
         self._check(self._lib.d2k_vec_step(self._h, a.ctypes.data, C.byref(self._buf)))
         return self.planes, self.scalars, self.masks, self.rewards, self.terminated, self.truncated, self.info
 
@@ -187,7 +199,7 @@ class VecEnv:
         """Actions of the hand-scripted policy (src/rl/scripted.hpp) for the current observation."""
         if self._scripted is None:
             self._scripted = self._lib.d2k_scripted_create(self._h)
-        out = np.zeros((self.num_envs, len(self.head_sizes)), np.int32)
+        out = np.zeros((self.num_envs, self.spec["action_heads"]), np.int32)
         self._lib.d2k_scripted_act(self._scripted, C.byref(self._buf), out.ctypes.data)
         return out
 
@@ -212,11 +224,16 @@ class VecEnv:
 
         verb = sample(self.verb_mask)
         rows = self.arg_masks[np.arange(n), verb]
-        out = np.empty((n, 5), np.int32)
+        out = np.zeros((n, self.spec["action_heads"]), np.int32)
         out[:, 0] = verb
         o = 0
         for h, size in enumerate(self.head_sizes[1:], start=1):
             seg = rows[:, o: o + size]
             out[:, h] = np.where(seg.any(axis=1), sample(seg), 0)
             o += size
+        eligible = rows[:, o:o + self.spec["max_entities"]].astype(bool)
+        bits = (rng.random(eligible.shape) < 0.5) & eligible
+        empty = eligible.any(axis=1) & ~bits.any(axis=1)
+        bits[empty, eligible[empty].argmax(axis=1)] = True
+        out[:, 6:] = bits
         return out

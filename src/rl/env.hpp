@@ -2,11 +2,9 @@
 // RL environment over a 1v1 skirmish (docs/rl-training-plan.md §3-§5). The agent plays side 0
 // (the skirmish's local side: its shroud is the agent's view) against the built-in AI on side 1.
 // One decision every `ticksPerStep` model ticks; the action is masked multi-discrete:
-//   [verb, building type, unit type, source cell, target cell]
-// over a G x G grid of coarse map cells. The masks are verb-conditioned: masks[verb] for the verb
-// head, then for every verb one row [building | unit | src | dst]; a head whose row is all zero is
-// not used by that verb. Observation: uint8 planes [kPlanes][S][S] (map at the top-left, the rest
-// zero) and float scalars [kScalars].
+//   [verb, building type, unit type, source cell, target cell, target entity, selection...]
+// Masks contain a verb head and per-verb building, unit, src, dst, target and select rows.
+// Observations contain spatial planes, scalars and a bounded entity list.
 
 #include "rl/sim_data.hpp"
 
@@ -35,16 +33,18 @@ enum Verb : int {
     kSell,             // src: an own building (top-left tile) in the cell
     kRepair,           // src: the most damaged repairable own building in the cell
     kSpecialWeapon,    // dst: the first ready palace weapon (Saboteur / Fremen ignore the target)
+    kSelMove, kSelAttackMove, kSelAttack, kSelStop,
     kVerbs
 };
 
 constexpr int kBuildingItems = formats::kMaxBuildingTypes;  // 100
 constexpr int kUnitItems = formats::kMaxUnitTypes;          // 60
-constexpr int kActionHeads = 5;
+constexpr int kMaxEntities = 128, kEntityFeatures = 24;
+constexpr int kActionHeads = 6 + kMaxEntities;
 constexpr int kPlanes = 23;
 constexpr int kScalars = 256;
 constexpr int kInfoSize = 9;
-constexpr int kLayoutVersion = 2;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
+constexpr int kLayoutVersion = 3;
 // Squad-order recency is observed up to this many decisions (kPlaneOrderRecency saturates there).
 constexpr int kOrderRecencyMax = 40;
 // Simulation sources this library was built from: "game:<tree> formats:<tree>[+dirty]" (cmake/RLRev.cmake).
@@ -78,6 +78,19 @@ constexpr int kCredits = 0, kCash = 1, kSpice = 2, kStorage = 3, kPowerOut = 4, 
               kBuildingsPerGroup = 110, // 100: Side::buildingsExistPerGroup / 10
               kMapWidth = 210, kMapHeight = 211,
               kHouse = 212;  // 3: one-hot of the agent's house (Atreides, Harkonnen, Ordos)
+}
+
+// Entity features: x/y are tiles divided by obsSize (buildings use footprint centre);
+// health is current/max HP, load is harvester blobs/7, reload is delay/long delay.
+// Moving and attacking reflect unit state; facing uses body direction. Flags are 0/1.
+// Selected marks own units ordered by the last action; 20..23 are zero padding.
+namespace entity {
+constexpr int kOwn = 0, kIsBuilding = 1, kType = 2, kClass = 3;
+constexpr int kX = 4, kY = 5, kHealth = 6, kArmed = 7, kMoving = 8, kAttacking = 9,
+              kLoad = 10, kReload = 11, kFacingSin = 12, kFacingCos = 13,
+              kBuildup = 14, kSelling = 15, kRepairing = 16, kPrimary = 17,
+              kSelected = 18, kCanDeploy = 19, kReserved20 = 20, kReserved21 = 21,
+              kReserved22 = 22, kReserved23 = 23;
 }
 
 // info[kInfoSize], written on the step an episode ends (terminated or truncated).
@@ -114,6 +127,10 @@ struct Buffers {
     float* info = nullptr;            // [N][kInfoSize]
     std::uint8_t* finalPlanes = nullptr;  // optional [N][kPlanes][S][S]: last observation of an ended episode
     float* finalScalars = nullptr;        // optional [N][kScalars]
+    float* entities = nullptr;
+    std::uint8_t* entityMask = nullptr;
+    float* finalEntities = nullptr;
+    std::uint8_t* finalEntityMask = nullptr;
 };
 
 class Env {
@@ -122,7 +139,7 @@ public:
     ~Env();
 
     int cells() const { return cfg_.grid * cfg_.grid; }
-    int argSize() const { return kBuildingItems + kUnitItems + 2 * cells(); }
+    int argSize() const { return kBuildingItems + kUnitItems + 2 * cells() + 2 * kMaxEntities; }
     int maskSize() const { return kVerbs + kVerbs * argSize(); }
 
     void reset(std::uint32_t seed);
@@ -130,7 +147,7 @@ public:
     // episode ended (the caller resets).
     bool step(const std::int32_t* action, float& reward, bool& terminated, bool& truncated, float* info);
     // Observation and masks of the current state.
-    void observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks);
+    void observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, float* entities, std::uint8_t* entityMask);
 
     const game::World& world() const { return *world_; }
     void setShaping(float s) { cfg_.shaping = s; }
@@ -145,6 +162,8 @@ private:
         int x0, x1, y0, y1;
     };
 
+    struct EntityRef { int side, index; bool building; };
+    void collectEntities();
     CellRange range(int cell) const;
     int cellOf(int tx, int ty) const;
     bool apply(const std::int32_t* a);
@@ -160,6 +179,8 @@ private:
     std::vector<std::uint8_t> mask_;      // maskSize()
     std::vector<std::int32_t> placeTile_; // per cell: tx | ty << 16, -1 none
     std::vector<std::int32_t> lastOrder_; // per cell: decision index of the last squad order from it
+    std::vector<EntityRef> entities_;
+    std::vector<int> selected_;
     std::array<std::vector<Tracked>, game::kMaxSides> tracked_;
     std::array<std::array<int, formats::kMaxUnitTypes>, game::kMaxSides> lostPerType_{};
     std::int32_t spiceHarvested_ = 0;

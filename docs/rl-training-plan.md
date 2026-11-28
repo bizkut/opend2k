@@ -618,7 +618,7 @@ uv run --project tools/rl python tools/rl/train.py --name easy_ppo --difficulty 
 uv run --project tools/rl python tools/rl/evaluate.py tools/rl/runs/easy_ppo/model.pt --episodes 48
 ```
 
-## 12. Phase 4a: AlphaStar-style entity interface (planned)
+## 12. Phase 4a: AlphaStar-style entity interface (in progress)
 
 **Goal:** close the gap to AlphaStar's interface, alongside the v1 macro/squad actions, which stay for comparison and as BC expert targets.
 
@@ -690,9 +690,27 @@ uv run --project tools/rl python tools/rl/evaluate.py tools/rl/runs/easy_ppo/mod
 
 ### 12.6 Acceptance
 - 0 rejected actions; determinism across threads; ≥ 2k agent-steps/s on the Mac.
-- BC (entity interface) ≥ the v1 BC model's 65 % vs Easy at 10,500 credits.
+- BC (entity interface) at the stage-1 model's level vs Easy at 10,500 credits (89 %, 432 games).
 - After PPO, it beats the best v1 checkpoint head-to-head on the Phase 3 curriculum (same seeds, sampled play).
 - Micro check: on a scripted 10-vs-10 tank battle scenario, focus fire with `attack_unit` beats squad attack-move.
+
+### 12.7 Milestone 1 (layout 3, started v1.41)
+Owner: "proceed with the next phase". Milestone 1 builds the interface and copies the teacher through it; going past the teacher comes with milestone 2 (micro scenario, then RL).
+
+**Decisions (simplifications of §12.1-12.3, to revisit after milestone 1):**
+
+| Item | §12 plan | Milestone 1 |
+|---|---|---|
+| Entities | E = 256 | **E = 128** (own first; the 48×48 map rarely fills it), F = 24 |
+| Unit selection | autoregressive pointer, ≤ 16 units | **per-entity Bernoulli bits** masked to eligible own units; simpler and one forward pass |
+| Verbs | full command set | `sel_move`, `sel_attack_move`, `sel_attack` (target pointer), `sel_stop`; v2 squad verbs masked off |
+| Delay head | 1-8 ticks | **not yet** (K = 8) |
+| Entity → map scatter | yes | **not yet**: masked mean + max pool joins the core |
+| Model | transformer 2-3 layers, 64-128 wide | 2 layers, 64 wide, 4 heads |
+
+- Action vector: `[verb, building, unit, src, dst, target, sel_0..sel_127]` (6 + E int32). Masks add a target row and a select row per verb.
+- **Teacher equivalence:** the teacher issues `sel_attack_move` with exactly the units its old squad order moved. Acceptance: identical results on the paired games (Hard 10,500: 25 / 396 / 11; Normal 5,000: 74 / 334 / 24).
+- **Then:** BC through the entity heads from the stage checkpoints (layout-2 weights load where shapes match), re-running the copying curriculum to check nothing is lost. Milestone 2 adds the focus-fire micro scenario and RL.
 
 ## 13. Staying compatible with upstream OpenD2K
 
@@ -817,3 +835,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.38 (2026-11-29): stage 5 promoted (Hard 10,500: 6.0 % on fresh games vs teacher 7 %); fresh-game re-score of all promoted models; promotion now requires a fresh-game re-score.
 - v1.39 (2026-11-29): paired comparison (teacher, built-in AI and agent on the same fresh 432 games); only Normal 10,500 (+9) and probably Normal 7,500 (+5) beat the teacher; Easy 5,000 is 4.4 points below it; `rl_env_test --seed/--envs`.
 - v1.40 (2026-11-29): status bullets use the paired numbers; stage 2 is 4.4 points behind the teacher on paired games, outside its gate.
+- v1.41 (2026-11-29): Phase 4a milestone 1 started (owner: next phase): layout 3 entity list (E = 128), Bernoulli unit selection, target pointer, `sel_*` verbs; teacher re-expressed with identical play.

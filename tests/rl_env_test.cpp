@@ -26,8 +26,8 @@ using namespace d2k;
 
 struct Batch {
     d2k_spec spec{};
-    std::vector<std::uint8_t> planes, masks, term, trunc, finalPlanes;
-    std::vector<float> scalars, rewards, info, finalScalars;
+    std::vector<std::uint8_t> planes, masks, term, trunc, finalPlanes, entityMask, finalEntityMask;
+    std::vector<float> scalars, rewards, info, finalScalars, entities, finalEntities;
     std::vector<std::int32_t> actions;
     d2k_buffers buf{};
 
@@ -44,12 +44,17 @@ struct Batch {
         actions.assign(n * spec.action_heads, 0);
         finalPlanes.resize(planes.size());
         finalScalars.resize(scalars.size());
-        buf = {planes.data(), scalars.data(), masks.data(),       rewards.data(),     term.data(),
-               trunc.data(),  info.data(),    finalPlanes.data(), finalScalars.data()};
+        entities.resize(n * spec.max_entities * spec.entity_features);
+        entityMask.resize(n * spec.max_entities);
+        finalEntities.resize(entities.size());
+        finalEntityMask.resize(entityMask.size());
+        buf = {planes.data(), scalars.data(), masks.data(), rewards.data(), term.data(),
+               trunc.data(), info.data(), finalPlanes.data(), finalScalars.data(), entities.data(),
+               entityMask.data(), finalEntities.data(), finalEntityMask.data()};
     }
     const std::uint8_t* mask(int env) const { return masks.data() + static_cast<std::size_t>(env) * spec.mask_size; }
     const std::uint8_t* row(int env, int verb) const {
-        return mask(env) + spec.verbs + verb * (spec.building_items + spec.unit_items + 2 * spec.cells);
+        return mask(env) + spec.verbs + verb * (spec.building_items + spec.unit_items + 2 * spec.cells + 2 * spec.max_entities);
     }
     std::int32_t* action(int env) { return actions.data() + static_cast<std::size_t>(env) * spec.action_heads; }
 };
@@ -75,6 +80,16 @@ void randomActions(Batch& b, std::vector<std::mt19937>& rngs) {
         a[2] = pick(r + s.building_items, s.unit_items, rngs[e]);
         a[3] = pick(r + s.building_items + s.unit_items, s.cells, rngs[e]);
         a[4] = pick(r + s.building_items + s.unit_items + s.cells, s.cells, rngs[e]);
+        const auto* target = r + s.building_items + s.unit_items + 2 * s.cells;
+        a[5] = pick(target, s.max_entities, rngs[e]);
+        const auto* select = target + s.max_entities;
+        bool any = false;
+        for (int j = 0; j < s.max_entities; ++j) {
+            a[6 + j] = select[j] && (rngs[e]() & 1);
+            any |= a[6 + j] != 0;
+        }
+        if (!any && std::any_of(select, select + s.max_entities, [](auto x) { return x != 0; }))
+            a[6 + pick(select, s.max_entities, rngs[e])] = 1;
     }
 }
 

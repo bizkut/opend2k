@@ -40,7 +40,7 @@ def main():
                  obs_size=t["obs_size"], grid=t["grid"], ticks_per_step=t["ticks_per_step"], max_ticks=t["max_ticks"],
                  seed=a.seed, shaping=0.0)
     check_stamps(ck, env.stamps, a.checkpoint)
-    model = Policy(ck["spec"], recurrent=t.get("recurrent", False)).to(a.device)
+    model = Policy(env.spec, recurrent=t.get("recurrent", False)).to(a.device)
     model.load_compatible(ck["model"])  # earlier model versions evaluate unchanged
     model.eval()
     dev = torch.device(a.device)
@@ -58,7 +58,8 @@ def main():
     while (played < per_slot).any():
         with torch.no_grad():
             act, *_, state = model(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev),
-                                   torch.from_numpy(env.masks).to(dev), greedy=a.greedy, state=state, done=done)
+                                   torch.from_numpy(env.masks).to(dev), torch.from_numpy(env.entities).to(dev),
+                                   torch.from_numpy(env.entity_mask).to(dev), greedy=a.greedy, state=state, done=done)
         env.step(act.cpu().numpy().astype(np.int32))
         done = torch.from_numpy((env.terminated | env.truncated).astype(np.float32)).to(dev)
         for i in np.flatnonzero((env.terminated | env.truncated).astype(bool)):
