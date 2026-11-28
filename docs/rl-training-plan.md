@@ -6,9 +6,21 @@ Status: **v1.32**: copying-only curriculum (owner's decision).
 - **Stage 3** (Normal 10,500): **40.7 % vs teacher 31 %**, the first clear win over the teacher, promoted as `runs/stage3_all_normal10500.pt`.
 - **Stage 4a** (Normal 7,500): **20.1 % vs teacher 13 %**, promoted as `runs/stage4a_all_normal7500.pt`.
 - **Stage 4b** (Normal 6,250): 13.9 % vs teacher 13 %, promoted as `runs/stage4b_all_normal6250.pt`.
-- **Stage 4c** (Normal 5,000, the original credits): **18.8 % vs teacher 15 %**, promoted as `runs/stage4c_all_normal5000.pt`. The built-in AI in our seat wins 3 % here.
-- **Stage 5** (Hard 10,500): **6.0 % vs teacher 7 %** (fresh games), promoted as `runs/stage5_all_hard10500.pt`. Copying curriculum complete; going past the teacher needs Phase 4a/5.
-- **Fresh-game check (432 games on seed 930000001, not used for selection):** Easy 5,000 62.5 %, Normal 10,500 42.4 %, Normal 7,500 20.8 %, Normal 6,250 14.1 %, Normal 5,000 17.4 %, Hard 10,500 6.0 %. Every promoted model holds its gate.
+- **Stage 4c** (Normal 5,000, the original credits): 18.8 % on the selection games, promoted as `runs/stage4c_all_normal5000.pt`. Level with the teacher on the paired check below. The built-in AI in our seat wins 3 % here.
+- **Stage 5** (Hard 10,500): 6.0 % on fresh games, level with the teacher, promoted as `runs/stage5_all_hard10500.pt`. Copying curriculum complete; going past the teacher needs Phase 4a/5.
+- **Paired check (the same 432 games, seed 930000001, none used for selection):**
+
+  | Setting | Agent | Teacher | Built-in AI in our seat | Agent − teacher |
+  |---|---|---|---|---|
+  | Easy 5,000 | 62.5 % | 66.9 % | 45.4 % | −4.4 |
+  | Normal 10,500 | 42.4 % | 33.3 % | 19.2 % | **+9.0** |
+  | Normal 7,500 | 20.8 % | 16.0 % | 9.0 % | +4.9 |
+  | Normal 6,250 | 14.1 % | 13.4 % | 6.0 % | +0.7 |
+  | Normal 5,000 | 17.4 % | 17.1 % | 2.8 % | +0.2 |
+  | Hard 10,500 | 6.0 % | 5.8 % | 1.2 % | +0.2 |
+
+  - Only Normal 10,500 is clearly above the teacher; Normal 7,500 is probably above (about 1.5 standard errors); the rest are level.
+  - Easy 5,000 misses the "within 3 points" gate by 1.4 points on these games; it is superseded by the later stages and not re-run.
 
 This file is revised until the plan is agreed; the change log is at the bottom.
 
@@ -576,6 +588,7 @@ cmake --build build --target d2k_bench
     - The same fresh-game re-score of every earlier promoted model (`runs/fresh_seed.log`) confirms them: 62.5 / 42.4 / 20.8 / 14.1 / 17.4 % for stages 2 / 3 / 4a / 4b / 4c (selection scores 62.3 / 40.7 / 20.1 / 13.9 / 18.8 %).
     - **Stage 4c's margin over the teacher shrinks** from 3.8 to 2.4 points, i.e. level within noise. Stages 3 and 4a still beat the teacher clearly (+11 and +8 points).
     - Promotion rule from here: re-score the selected checkpoint on fresh games before promoting.
+    - **Paired teacher reference:** `rl_env_test` now takes `--seed` and `--envs`, so `--seed 930000001 --envs 72` plays exactly the games `evaluate.py --seed 930000001 --envs 72` plays. The status table at the top is the paired comparison; it replaces the margins above, which compared different game sets.
   - **Unbiased re-measure (432 games, Easy 10,500, random house):**
 
     | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
@@ -802,3 +815,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.36 (2026-11-29): stage 4c promoted (18.8 % vs teacher 15 % at Normal 5,000); Normal stages complete; Hard reference measured (teacher 7 %, built-in 1 %); stage 5 approach awaits the owner's decision.
 - v1.37 (2026-11-29): stage 5 Hard 10,500 by copying (owner's decision), `bc_hard10500`, gate ≥ 4 %.
 - v1.38 (2026-11-29): stage 5 promoted (Hard 10,500: 6.0 % on fresh games vs teacher 7 %); fresh-game re-score of all promoted models; promotion now requires a fresh-game re-score.
+- v1.39 (2026-11-29): paired comparison (teacher, built-in AI and agent on the same fresh 432 games); only Normal 10,500 (+9) and probably Normal 7,500 (+5) beat the teacher; Easy 5,000 is 4.4 points below it; `rl_env_test --seed/--envs`.

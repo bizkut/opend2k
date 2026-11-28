@@ -4,7 +4,8 @@
 //            action rejected), and random-policy throughput.
 //   --scripted N / --baseline N: win rate of the hand-scripted macro policy (src/rl/scripted.hpp),
 //            which acts only through the action API, or of the built-in AI playing side 0.
-// Options: --data DIR (default D2K_GAME_DATA_DIR), --map NAME, --difficulty D, --credits C.
+// Options: --data DIR (default D2K_GAME_DATA_DIR), --map NAME, --difficulty D, --credits C, --house H,
+//          --seed S and --envs N for the win-rate runs (evaluate.py's --seed/--envs give the same games).
 
 #include "formats/io.hpp"
 #include "rl/d2k_rl.h"
@@ -79,7 +80,8 @@ void randomActions(Batch& b, std::vector<std::mt19937>& rngs) {
 
 struct Args {
     std::string data, map = "2PLAY10.MAP";
-    int scripted = 0, baseline = 0, difficulty = 0, house = 0;
+    int scripted = 0, baseline = 0, difficulty = 0, house = 0, envs = 24;
+    std::uint32_t seed = 1;
     std::uint32_t credits = 5000;
 };
 
@@ -162,8 +164,8 @@ int winRate(const Args& args, int episodes, bool builtin) {
     cfg.credits = args.credits;
     cfg.house = args.house;
     cfg.builtin_agent = builtin;
-    cfg.seed = 1;
-    const int envs = std::min(episodes, 24);
+    cfg.seed = args.seed;
+    const int envs = std::min(episodes, args.envs);
     d2k_vec* v = create(args, envs, 0, cfg);
     Batch b(v);
     d2k_scripted* policy = d2k_scripted_create(v);
@@ -221,6 +223,8 @@ int main(int argc, char** argv) {
         else if (k == "--difficulty") args.difficulty = std::atoi(v);
         else if (k == "--credits") args.credits = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10));
         else if (k == "--house") args.house = std::atoi(v);
+        else if (k == "--seed") args.seed = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10));
+        else if (k == "--envs") args.envs = std::atoi(v);
     }
     if (args.data.empty() || formats::findFileNoCase(args.data + "/bin", "Templates.bin").empty()) {
         std::printf("(game data not found: rl_env_test skipped)\n");
