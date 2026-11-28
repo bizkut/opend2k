@@ -48,23 +48,23 @@ def main():
     env.reset()
     state = model.initial_state(envs, dev)
     done = torch.zeros(envs, device=dev)
+    # Every env slot plays the same number of episodes, all of which count. (Taking the first N
+    # episodes to finish over-represents short games - mostly wins - because slots with short
+    # games finish more of them.) Episode seeds are seed + slot + envs * k, so this is a fixed
+    # set of envs * per_slot games.
+    per_slot = -(-a.episodes // envs)
     results = []
-    counting = np.ones(envs, bool)  # first episode of every env slot, then more until enough
-    started = envs
-    while len(results) < a.episodes:
+    played = np.zeros(envs, int)
+    while (played < per_slot).any():
         with torch.no_grad():
             act, *_, state = model(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev),
                                    torch.from_numpy(env.masks).to(dev), greedy=a.greedy, state=state, done=done)
         env.step(act.cpu().numpy().astype(np.int32))
         done = torch.from_numpy((env.terminated | env.truncated).astype(np.float32)).to(dev)
         for i in np.flatnonzero((env.terminated | env.truncated).astype(bool)):
-            if not counting[i]:
-                continue
-            results.append(env.info[i].copy())
-            if started < a.episodes:
-                started += 1
-            else:
-                counting[i] = False
+            if played[i] < per_slot:
+                results.append(env.info[i].copy())
+                played[i] += 1
     r = np.array(results)
     o = r[:, INFO.index("outcome")]
     name = ["Easy", "Normal", "Hard"][difficulty]

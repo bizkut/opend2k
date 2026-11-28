@@ -234,8 +234,12 @@ def main():
         sps = N * T / (time.perf_counter() - t0)
         if recent:
             r = np.array(recent)
-            win, loss_, trunc = (r[:, 0] > 0).mean(), (r[:, 0] < 0).mean(), (r[:, 0] == 0).mean()
-            ret, length, ticks, invalid = r[:, 1].mean(), r[:, 2].mean(), r[:, 3].mean(), r[:, 4].mean()
+            # Recently finished episodes over-represent short ones (mostly wins): a slot that wins
+            # in 20k ticks finishes twice as many games as one that loses in 40k. Weighting each
+            # episode by its length undoes that, so these rates estimate per-game rates.
+            wl = r[:, 2] / r[:, 2].sum()
+            win, loss_, trunc = (wl * (r[:, 0] > 0)).sum(), (wl * (r[:, 0] < 0)).sum(), (wl * (r[:, 0] == 0)).sum()
+            ret, length, ticks, invalid = (wl * r[:, 1]).sum(), (wl * r[:, 2]).sum(), (wl * r[:, 3]).sum(), (wl * r[:, 4]).sum()
         else:
             win = loss_ = trunc = ret = length = ticks = invalid = float("nan")
         writer.writerow([update, done_steps, f"{sps:.0f}", f"{shaping:.3f}", total_eps, f"{win:.3f}", f"{loss_:.3f}",

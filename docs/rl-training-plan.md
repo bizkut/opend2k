@@ -1,6 +1,6 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.28**: stage 1 (Easy at 10,500, all three houses) promoted: `runs/stage1_all_easy10500.pt` = `all_v5/model_600`, **88.7 % on 432 games** (teacher 91 %). No training is running. Open items: the train/eval mismatch in PPO, and Harkonnen's weaker 81 %. This file is revised until the plan is agreed; the change log is at the bottom.
+Status: **v1.29**: stage 1 (Easy at 10,500, all houses) promoted: `runs/stage1_all_easy10500.pt`, **89 % on 432 unbiased games, level with the teacher's 90 %**. Train/eval mismatch explained and fixed (§11). Running: `ppo_pure`, which tests whether reward shaping is what makes PPO degrade the policy. This file is revised until the plan is agreed; the change log is at the bottom.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -523,6 +523,31 @@ cmake --build build --target d2k_bench
   1. Explain the train/eval mismatch.
   2. Diagnose Harkonnen (`imitation.py --house 1`).
   3. Then the next stage (Easy at 5,000, or Normal at 10,500 per curriculum v2).
+- **Train/eval mismatch explained.** Training's rolling win rate (last 200 finished episodes) is **completion-weighted**: a slot that wins in ~20k ticks finishes about twice as many games as one that loses in ~40k or times out at 60k.
+  - Modelled with `model_900`'s per-game rates (81 / 10 / 9 %), that weighting reports ~90 % wins, matching the logged 91 %. So PPO's degradation was real, and the training log hid it.
+  - The evaluators had a milder form of the same bias: they took the first N games to finish.
+  - **Fixes:**
+    - `evaluate.py` and `rl_env_test` now play a fixed number of games per env slot (432 = 72 × 6 and 24 × 18), all counted.
+    - `train.py` weights each recent episode by its length, which estimates per-game rates.
+  - **Unbiased re-measure (432 games, Easy 10,500, random house):**
+
+    | Player | Won / lost / time limit | Win rate | Atreides | Harkonnen | Ordos |
+    |---|---|---|---|---|---|
+    | Teacher | 390 / 17 / 25 | 90 % | | | |
+    | Built-in AI | 378 / 2 / 52 | 88 % | | | |
+    | **`model_600` (stage 1)** | 385 / 17 / 30 | **89 %** | 90 % | 84 % | 94 % |
+    | `model_900` (PPO) | 349 / 44 / 39 | 81 % | 83 % | 72 % | 87 % |
+- **Harkonnen is not an imitation problem.** On the promoted model, by house:
+
+  | House | Verb | Building | Src | Dst |
+  |---|---|---|---|---|
+  | Harkonnen | 98.7 % | 98.6 % | 99.8 % | **86.1 %** (the best of the three) |
+  | Ordos | 99.7 % | 99.7 % | 100 % | 69.7 % |
+
+  Harkonnen's lower rate follows the teacher's own (86 % for Harkonnen in the v1.21 per-house measure).
+- **Run `ppo_pure`:** does the reward shaping drag PPO down?
+  - `--init stage1_all_easy10500 --anneal-shaping 1` (shaping 0 after the first rollout), no finishing reward, `--lr 5e-5 --clip 0.1 --epochs 1 --bc-reg 1.0`, 15M steps.
+  - Evaluated on 432 unbiased games per checkpoint. If it holds or improves on 89 %, the shaping terms were the cause.
 
 Reproduce Phase 3:
 ```sh
@@ -720,3 +745,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.26 (2026-11-28): `all_v4`: 85 % on 432 games (best confirmed so far; teacher 91 %), greedy 80 %; dst agreement still ≈ 69 %.
 - v1.27 (2026-11-28): PPO after BC degrades the policy (`all_v4` 92 → 77-83 % on 144 games); `all_v5` = longer BC (6M) + cautious PPO (lr 5e-5, clip 0.1, 1 epoch).
 - v1.28 (2026-11-28): stage 1 promoted for all houses (`all_v5/model_600`, 88.7 % on 432 games); PPO still degrades; train/eval mismatch noted; the gate runs on 432 games.
+- v1.29 (2026-11-28): train/eval mismatch = completion-weighted episode statistics; unbiased evaluation (fixed games per slot) and length-weighted training stats; stage 1 at 89 % ≈ teacher 90 %; Harkonnen's gap is the teacher's; `ppo_pure` tests reward shaping.

@@ -168,16 +168,18 @@ int winRate(const Args& args, int episodes, bool builtin) {
     Batch b(v);
     d2k_scripted* policy = d2k_scripted_create(v);
     d2k_vec_reset(v, &b.buf);
+    // Every env slot plays the same number of episodes, all of which count (the first N episodes
+    // to finish would over-represent short games, i.e. mostly wins).
+    const int perSlot = (episodes + envs - 1) / envs;
+    std::vector<int> played(static_cast<std::size_t>(envs), 0);
     int done = 0, won = 0, lost = 0, truncated = 0;
     double invalid = 0, ticks = 0, killed = 0, lostValue = 0, spice = 0;
-    std::vector<bool> counting(static_cast<std::size_t>(envs), true);  // first episode per env slot only
-    int started = envs;
-    while (done < episodes) {
+    while (done < perSlot * envs) {
         if (!builtin) d2k_scripted_act(policy, &b.buf, b.actions.data());
         d2k_vec_step(v, b.actions.data(), &b.buf);
         for (int e = 0; e < envs; ++e) {
-            if (!(b.term[e] || b.trunc[e])) continue;
-            if (!counting[e]) continue;
+            if (!(b.term[e] || b.trunc[e]) || played[static_cast<std::size_t>(e)] >= perSlot) continue;
+            ++played[static_cast<std::size_t>(e)];
             const float* in = b.info.data() + static_cast<std::size_t>(e) * b.spec.info_size;
             ++done;
             const float o = in[rl::info::kOutcome];
@@ -189,8 +191,6 @@ int winRate(const Args& args, int episodes, bool builtin) {
             killed += in[rl::info::kValueKilled];
             lostValue += in[rl::info::kValueLost];
             spice += in[rl::info::kSpiceHarvested];
-            if (started < episodes) ++started;
-            else counting[e] = false;
         }
     }
     d2k_scripted_free(policy);
