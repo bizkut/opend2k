@@ -1,0 +1,53 @@
+{
+  "stamps": {
+    "layout_version": 1,
+    "engine_rev": "game:14f0947fc9f0 formats:f0c3b7470149",
+    "data_hash": "d7658ffdaee6b19ced7aec1f81ea2bf1fff85c9558f7c8e61602b61ef3d5a1b6"
+  },
+  "bench": {
+    "2PLAY10.MAP": {
+      "side0": 0,
+      "side1": 12,
+      "timeout": 0,
+      "draw": 0,
+      "errors": 0,
+      "total_ticks": 425804
+    },
+    "2PLAY1.MAP": {
+      "side0": 0,
+      "side1": 8,
+      "timeout": 4,
+      "draw": 0,
+      "errors": 0,
+      "total_ticks": 1126216
+    }
+  },
+  "policies": {
+    "builtin": {
+      "won": 21,
+      "lost": 12,
+      "truncated": 15,
+      "mean_ticks": 44123
+    },
+    "scripted": {
+      "won": 27,
+      "lost": 14,
+      "truncated": 7,
+      "mean_ticks": 32795
+    }
+  },
+  "checkpoint": {
+    "checkpoint": "tools/rl/runs/easy_ppo2/model_600.pt",
+    "greedy": false,
+    "episodes": 48,
+    "won": 42,
+    "lost": 0,
+    "truncated": 6,
+    "win_rate": 0.875,
+    "stamps": {
+      "layout_version": 1,
+      "engine_rev": "game:14f0947fc9f0 formats:f0c3b7470149",
+      "data_hash": "d7658ffdaee6b19ced7aec1f81ea2bf1fff85c9558f7c8e61602b61ef3d5a1b6"
+    }
+  }
+}

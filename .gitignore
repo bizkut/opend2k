@@ -18,3 +18,6 @@ __pycache__/
 /build-*/
 tools/render_sprites/sheets/
 .claude/
+# RL training (tools/rl): virtualenv, checkpoints and logs
+tools/rl/.venv/
+tools/rl/runs/

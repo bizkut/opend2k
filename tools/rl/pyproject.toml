@@ -1,0 +1,16 @@
+[project]
+name = "d2k-rl"
+version = "0.1.0"
+description = "Python side of the OpenD2K RL environment (docs/rl-training-plan.md)"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "torch>=2.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["d2k_rl"]

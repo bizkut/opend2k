@@ -424,6 +424,13 @@ if(Python3_Interpreter_FOUND)
                      "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests")
 endif()
 
+# Reinforcement-learning environment, benchmark and test (docs/rl-training-plan.md). Off by
+# default; everything lives in cmake/RL.cmake, src/rl, tests/rl_env_test.cpp and tools/rl.
+option(D2K_BUILD_RL "Build the RL environment (libd2k_rl_c), d2k_bench and rl_env_test" OFF)
+if(D2K_BUILD_RL)
+    include(cmake/RL.cmake)
+endif()
+
 # terrain_scan (dev tool, needs the original game data): the 3D faithful terrain's slopes and pits on
 # the cells ground units use, every campaign + skirmish map (docs/3d-mode.md "Passable ground").
 add_executable(terrain_scan tests/terrain_scan.cpp)

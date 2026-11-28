@@ -1,0 +1,232 @@
+"""PPO training against the built-in AI (docs/rl-training-plan.md Phase 3). CleanRL-style: the
+C++ VecEnv collects T steps from N envs, then several epochs of minibatch updates.
+
+    uv run --project tools/rl python tools/rl/train.py --name easy1 --difficulty 0 --credits 10500 --bc-steps 3e6
+
+--bc-steps N: the first N agent steps are behaviour cloning of the hand-scripted policy
+(src/rl/scripted.hpp): the expert acts, the loss is its actions' negative log-likelihood plus the
+value loss; PPO takes over afterwards. Writes runs/<name>/log.csv (one row per update) and
+runs/<name>/model.pt (latest; also model_<update>.pt every --save-every updates). --resume PATH
+continues a run; --init PATH only loads the weights (e.g. a BC model into a new PPO run).
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+
+from d2k_rl import INFO, VecEnv
+from d2k_rl.model import Policy
+from d2k_rl.stamps import check as check_stamps
+
+RUNS = Path(__file__).resolve().parent / "runs"
+
+
+def parse():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--name", default="run")
+    ap.add_argument("--map", default="2PLAY10.MAP")
+    ap.add_argument("--envs", type=int, default=128)
+    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--steps", type=int, default=64, help="rollout length per env")
+    ap.add_argument("--total", type=float, default=50e6, help="agent steps")
+    ap.add_argument("--difficulty", type=int, default=0)
+    ap.add_argument("--credits", type=int, default=5000)
+    ap.add_argument("--house", type=int, default=0)
+    ap.add_argument("--obs-size", type=int, default=48)
+    ap.add_argument("--grid", type=int, default=12)
+    ap.add_argument("--ticks-per-step", type=int, default=8)
+    ap.add_argument("--max-ticks", type=int, default=60000)
+    ap.add_argument("--anneal-shaping", type=float, default=30e6, help="agent steps until shaping reaches 0")
+    ap.add_argument("--lr", type=float, default=2.5e-4)
+    ap.add_argument("--gamma", type=float, default=0.999)
+    ap.add_argument("--lam", type=float, default=0.95)
+    ap.add_argument("--clip", type=float, default=0.2)
+    ap.add_argument("--ent", type=float, default=0.001)
+    ap.add_argument("--bc-reg", type=float, default=0.5,
+                    help="after BC: weight of the expert NLL on the visited states (DAgger-style), annealed to 0")
+    ap.add_argument("--bc-reg-anneal", type=float, default=20e6, help="agent steps after BC until --bc-reg reaches 0")
+    ap.add_argument("--vf", type=float, default=0.5)
+    ap.add_argument("--epochs", type=int, default=2)
+    ap.add_argument("--minibatches", type=int, default=4)
+    ap.add_argument("--max-grad-norm", type=float, default=0.5)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    ap.add_argument("--save-every", type=int, default=100)
+    ap.add_argument("--resume", default="")
+    ap.add_argument("--init", default="", help="checkpoint whose weights start this run")
+    ap.add_argument("--bc-steps", type=float, default=0, help="agent steps of behaviour cloning first")
+    return ap.parse_args()
+
+
+def main():
+    a = parse()
+    torch.manual_seed(a.seed)
+    dev = torch.device(a.device)
+    run = RUNS / a.name
+    run.mkdir(parents=True, exist_ok=True)
+
+    env = VecEnv(map=a.map, num_envs=a.envs, num_threads=a.threads, difficulty=a.difficulty, credits=a.credits,
+                 house=a.house, obs_size=a.obs_size, grid=a.grid, ticks_per_step=a.ticks_per_step,
+                 max_ticks=a.max_ticks, seed=a.seed * 100003)
+    spec = env.spec
+    model = Policy(spec).to(dev)
+    opt = torch.optim.Adam(model.parameters(), lr=a.lr, eps=1e-5)
+    done_steps, update = 0, 0
+    if a.resume:
+        ck = torch.load(a.resume, map_location=dev)
+        check_stamps(ck, env.stamps, a.resume)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        done_steps, update = ck["steps"], ck["update"]
+    elif a.init:
+        ck = torch.load(a.init, map_location=dev)
+        check_stamps(ck, env.stamps, a.init)
+        model.load_state_dict(ck["model"])
+
+    N, T = a.envs, a.steps
+    P = (T, N, spec["planes"], spec["obs_size"], spec["obs_size"])
+    planes = torch.zeros(P, dtype=torch.uint8, device=dev)
+    scalars = torch.zeros((T, N, spec["scalars"]), device=dev)
+    masks = torch.zeros((T, N, spec["mask_size"]), dtype=torch.uint8, device=dev)
+    actions = torch.zeros((T, N, 5), dtype=torch.long, device=dev)
+    experts = torch.zeros((T, N, 5), dtype=torch.long, device=dev)
+    logps = torch.zeros((T, N), device=dev)
+    values = torch.zeros((T, N), device=dev)
+    rewards = torch.zeros((T, N), device=dev)
+    dones = torch.zeros((T, N), device=dev)
+
+    env.reset()
+    recent = deque(maxlen=200)  # (outcome, return, length, ticks, invalid)
+    log = open(run / "log.csv", "a", newline="")
+    writer = csv.writer(log)
+    if log.tell() == 0:
+        writer.writerow(["update", "steps", "sps", "shaping", "episodes", "win", "loss", "trunc", "return", "length",
+                         "ticks", "invalid", "pg_loss", "v_loss", "entropy", "approx_kl", "clipfrac"])
+    total_eps = 0
+    t_start = time.perf_counter()
+    while done_steps < a.total:
+        shaping = max(0.0, 1.0 - done_steps / a.anneal_shaping) if a.anneal_shaping > 0 else 1.0
+        env.set_shaping(shaping)
+        t0 = time.perf_counter()
+        next_done = torch.zeros(N, device=dev)
+        bc = done_steps < a.bc_steps
+        bc_reg = 0.0 if bc or a.bc_reg_anneal <= 0 else a.bc_reg * max(0.0, 1.0 - (done_steps - a.bc_steps) / a.bc_reg_anneal)
+        if not bc and done_steps - N * T < a.bc_steps:
+            recent.clear()  # first PPO rollout: episode stats of the policy, not of the expert
+        for t in range(T):
+            planes[t] = torch.from_numpy(env.planes).to(dev)
+            scalars[t] = torch.from_numpy(env.scalars).to(dev)
+            masks[t] = torch.from_numpy(env.masks).to(dev)
+            dones[t] = next_done
+            if bc or bc_reg > 0:
+                experts[t] = torch.from_numpy(env.scripted_actions()).to(dev)
+            with torch.no_grad():
+                act, logp, _, v = model(planes[t], scalars[t], masks[t], experts[t] if bc else None)
+            actions[t], logps[t], values[t] = act, logp, v
+            env.step(act.cpu().numpy().astype(np.int32))
+            rewards[t] = torch.from_numpy(env.rewards).to(dev)
+            # Truncated (time limit, not decided): bootstrap from the episode's own last
+            # observation, which the env kept before the auto-reset.
+            trunc_idx = np.flatnonzero(env.truncated)
+            if trunc_idx.size:
+                with torch.no_grad():
+                    fv = model.get_value(torch.from_numpy(env.final_planes[trunc_idx]).to(dev),
+                                         torch.from_numpy(env.final_scalars[trunc_idx]).to(dev))
+                rewards[t, torch.from_numpy(trunc_idx).to(dev)] += a.gamma * fv
+            d = (env.terminated | env.truncated).astype(bool)
+            next_done = torch.from_numpy(d.astype(np.float32)).to(dev)
+            for i in np.flatnonzero(d):
+                inf = env.info[i]
+                recent.append((inf[INFO.index("outcome")], inf[INFO.index("return")], inf[INFO.index("length")],
+                               inf[INFO.index("ticks")], inf[INFO.index("invalid_actions")]))
+                total_eps += 1
+        done_steps += N * T
+
+        # GAE. Every episode end cuts the trace; truncated ones already carry gamma * V(final
+        # observation) in their last reward (above).
+        with torch.no_grad():
+            next_value = model.get_value(torch.from_numpy(env.planes).to(dev), torch.from_numpy(env.scalars).to(dev))
+            adv = torch.zeros_like(rewards)
+            last = torch.zeros(N, device=dev)
+            for t in reversed(range(T)):
+                nonterm = 1.0 - (next_done if t == T - 1 else dones[t + 1])
+                nv = next_value if t == T - 1 else values[t + 1]
+                delta = rewards[t] + a.gamma * nv * nonterm - values[t]
+                last = delta + a.gamma * a.lam * nonterm * last
+                adv[t] = last
+            returns = adv + values
+
+        b_planes, b_scalars, b_masks = planes.flatten(0, 1), scalars.flatten(0, 1), masks.flatten(0, 1)
+        b_actions, b_logps, b_experts = actions.flatten(0, 1), logps.flatten(0, 1), experts.flatten(0, 1)
+        b_adv, b_ret, b_val = adv.flatten(), returns.flatten(), values.flatten()
+        B = N * T
+        mb = B // a.minibatches
+        clipfracs, kl = [], torch.tensor(0.0)
+        for _ in range(a.epochs):
+            perm = torch.randperm(B, device=dev)
+            for s in range(0, B, mb):
+                idx = perm[s: s + mb]
+                _, newlogp, ent, newv = model(b_planes[idx], b_scalars[idx], b_masks[idx], b_actions[idx])
+                ratio = (newlogp - b_logps[idx]).exp()
+                with torch.no_grad():
+                    kl = ((ratio - 1) - (newlogp - b_logps[idx])).mean()
+                    clipfracs.append(((ratio - 1).abs() > a.clip).float().mean().item())
+                madv = b_adv[idx]
+                madv = (madv - madv.mean()) / (madv.std() + 1e-8)
+                if bc:  # the expert's actions: negative log-likelihood
+                    pg = -newlogp.mean()
+                else:
+                    pg = torch.max(-madv * ratio, -madv * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
+                v_loss = 0.5 * ((newv - b_ret[idx]) ** 2).mean()
+                entropy = ent.mean()
+                if bc:
+                    loss = pg + a.vf * v_loss
+                else:
+                    loss = pg - a.ent * entropy + a.vf * v_loss
+                    if bc_reg > 0:
+                        _, expert_logp, _, _ = model(b_planes[idx], b_scalars[idx], b_masks[idx], b_experts[idx])
+                        loss = loss - bc_reg * expert_logp.mean()
+                opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), a.max_grad_norm)
+                opt.step()
+        update += 1
+
+        sps = N * T / (time.perf_counter() - t0)
+        if recent:
+            r = np.array(recent)
+            win, loss_, trunc = (r[:, 0] > 0).mean(), (r[:, 0] < 0).mean(), (r[:, 0] == 0).mean()
+            ret, length, ticks, invalid = r[:, 1].mean(), r[:, 2].mean(), r[:, 3].mean(), r[:, 4].mean()
+        else:
+            win = loss_ = trunc = ret = length = ticks = invalid = float("nan")
+        writer.writerow([update, done_steps, f"{sps:.0f}", f"{shaping:.3f}", total_eps, f"{win:.3f}", f"{loss_:.3f}",
+                         f"{trunc:.3f}", f"{ret:.3f}", f"{length:.0f}", f"{ticks:.0f}", f"{invalid:.2f}",
+                         f"{pg.item():.4f}", f"{v_loss.item():.4f}", f"{entropy.item():.3f}", f"{kl.item():.4f}",
+                         f"{np.mean(clipfracs):.3f}"])
+        log.flush()
+        if update % 10 == 0 or update == 1:
+            el = time.perf_counter() - t_start
+            print(f"upd {update:5d} steps {done_steps / 1e6:7.2f}M sps {sps:6.0f} eps {total_eps:5d} "
+                  f"win {win:.2f} loss {loss_:.2f} trunc {trunc:.2f} ret {ret:+.2f} len {length:.0f} "
+                  f"{'bc-nll' if bc else 'pg'} {pg.item():.3f} v {v_loss.item():.3f} ent {entropy.item():.2f} "
+                  f"kl {kl.item():.4f} shaping {shaping:.2f} bc-reg {bc_reg:.2f} [{el / 60:.1f} min]", flush=True)
+        ck = {"model": model.state_dict(), "opt": opt.state_dict(), "steps": done_steps, "update": update,
+              "spec": spec, "args": vars(a), "stamps": env.stamps}
+        if update % a.save_every == 0:
+            torch.save(ck, run / f"model_{update}.pt")
+        if update % 10 == 0:
+            torch.save(ck, run / "model.pt")
+    torch.save(ck, run / "model.pt")
+    env.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,513 @@
+# RL Training Plan for OpenD2K
+
+Status: **v1.11**: Phases 0-2 are done (§10, §11). Phase 3 (BC + regularised PPO vs the built-in AI) is training in `tools/rl/runs/easy_ppo2`; `model_600` reaches 87.5 % vs Easy at 10,500 (gate 90 %). Phase 4a (AlphaStar-style entity interface, §12) is planned. The §13 upstream-compatibility work is done except the upstream PR. This file is revised until the plan is agreed; the change log is at the bottom.
+
+Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
+
+---
+
+## 1. Language and engine decision
+
+### 1.1 Rust or C++ for the agent API?
+
+**Decision: the agent API is C++ next to the sim, exposed through a C ABI (`src/rl/d2k_rl.h`, shared library `libd2k_rl_c`). Python loads it with `ctypes` and trains with PyTorch.** Rust would not increase training speed. `ctypes` replaces the originally planned nanobind: there is one batched call per step, `ctypes` releases the GIL during the call, and it adds no build dependency.
+
+| Option | Sim speed | Binding overhead | Effort / risk | Verdict |
+|---|---|---|---|---|
+| C++ env core + C ABI, `ctypes` from Python | native | ~0 with batched, zero-copy buffers | low: calls `World` directly | **chosen** |
+| Rust env via `cxx`/`bindgen` over C ABI, PyO3 to Python | native (sim is still C++) | same as above, plus one extra layer | medium: second toolchain, `World` types re-declared on the FFI boundary | no gain |
+| Rewrite the sim in Rust | unknown | n/a | very high: ~21.5k lines of reverse-engineered, bit-exact logic in `src/game` (largest: `ai.cpp` 2774, `mission_ext.cpp` 2551, `world.cpp` 1868); parity drift breaks savegame/hash determinism | rejected |
+| GPU-vectorized env (JAX) | n/a | n/a | the sim (pathfinding, AI, pools of 1000 objects per side) can't be expressed as fixed-shape tensors | rejected |
+
+Why the language of the API layer doesn't matter for speed:
+- Per-step time is dominated by `World::tick()` × ticks per decision, plus neural-network inference. The binding call is nanoseconds when the API is batched.
+- What does matter:
+  1. **Batching**: one call steps N envs.
+  2. **Zero-copy observations**: write straight into preallocated NumPy/torch buffers.
+  3. **Thread-pool stepping** inside C++, with the Python GIL released.
+  4. **A decision interval of K ticks** per agent step.
+- Rust is only worth it if the *trainer* is also Rust (burn / tch-rs). That ecosystem lacks mature PPO with action masking, self-play leagues, and logging.
+
+### 1.2 RL framework ("engine")
+
+| Framework | Fit |
+|---|---|
+| **Own CleanRL-style PPO** (`tools/rl/train.py`) | **chosen**. The masks depend on the chosen verb (§3.2), which flat multi-discrete PPO libraries can't express; the C++ `VecEnv` already does the vectorization PufferLib would provide |
+| PufferLib | dropped (see above) |
+| Sample Factory (async APPO) | if a single machine ever needs async collection |
+| RLlib / SB3 | too much overhead / too slow for this step rate |
+
+Hardware (decided): **this Mac only**.
+- 12 CPU cores step the envs; PyTorch on MPS runs a small CNN + MLP policy.
+- With one machine, CPU sim time and GPU inference compete: N ≈ 2-4 envs per core, one batched inference per step.
+- Keep the network small (< 5M params) so the MPS forward/backward pass stays below sim time.
+- The env library is plain CMake C++20; moving to a Linux CUDA box later needs no code change.
+
+---
+
+## 2. What the engine already gives us (verified in code)
+
+| Need | Existing support | Location |
+|---|---|---|
+| Sim without SDL | `d2k_core` static lib: "pure game logic + file formats, no SDL, no OS calls"; links Lua, LZMA, zlib only | `CMakeLists.txt:64-130` |
+| Skirmish construction | `World(map, mission, tileAtr, tileData, Rules, const SkirmishSetup&)`; `SkirmishSetup{playerHouse, aiPlayers, techLevel, startingCredits, unitCount, worms, difficulty, seed, crates}` | `world.hpp:711-725, 797` |
+| Step | `void World::tick()`: AI → mission/Lua → orders → `modelUpdate()` → production → `updateGameEnd()` | `world.cpp:724-764` |
+| Determinism | MSVC LCG `Random` per `World` (`seed*0x343FD+0x269EC3`), integer maths, ordered pools | `random.hpp`, `world.hpp:5` |
+| Snapshot / fast reset | `saveWorldState(const World&) → vector<uint8_t>`, `loadWorldState(World&, span)`, `worldStateHash()` | `savegame.hpp:157-164` |
+| Shared read-only data | `Rules` holds pointers to templates/armour/speed/vars tables; many worlds can share one loaded copy | `world.hpp:580-593` |
+| Outcome | `gameOver()`, `gameEndState()` (Won/Lost for `mySide`), `unitsExist(s)`, `buildingsExist(s)`; skirmish = elimination | `world.hpp:1136-1166`, `mission.cpp:271-300` |
+| Stats for reward | `Side::{unitsBuilt, buildingsBuilt, unitsLost, buildingsLost, unitsKilled, buildingsKilled, spiceHarvested, unitsLostPerType[60], unitsExistPerType[60], buildingsExistPerGroup[100]}` | `world.hpp:453-465` |
+| Economy query | `economy(side) → SideEconomy{credits, cash, spice, storage, power…}`, `unitCost`, `buildingCost` | `world.hpp:596-601, 1109-1110` |
+| Legality / masks | `buildableBuildings/Units/upgradableBuildings(side)`, `canPlaceBuilding`, `canDeploy`, `starportUnits`, `QueueState` getters; every `order*()` returns `bool` | `world.hpp:1020-1095` |
+
+### Gaps that must be closed
+
+1. ~~**The game-data loader is in the SDL frontend.**~~ **Done (Phase 0).** `platform/game_data.cpp` includes `<SDL3/SDL.h>`, so `src/rl/sim_data.{hpp,cpp}` (`d2k_rl` library) now loads what a skirmish needs without SDL: `Templates.bin`, `SPEED`, `ARMOUR`, `TILEDATA`, `VARS`, `TECHPOS`, `BUILEXP`, `CIRCLES`, building-art sizes from `DATA.R16`, and per map its `.MAP` + `_SPAWN.MIS` + `TILEATR`. Original binaries only; Lua overlays are ignored. The MP tileset override and the building-art computation moved into `formats::applyMpTilesetOverride` and `game::buildingArtSizes`, which the frontend shares.
+2. ~~**No per-side AI toggle.**~~ **Done.** `World::setAiEnabled(side, on)` / `aiEnabled(side)`. Turning a side on runs `ActivateAI`.
+3. **Shroud covers only the local side.** `Cell::shroud` is the shroud of `mySide` only (`world.hpp:536, 1124`). The skirmish constructor fixes `mySide_ = 0`. → The agent plays side 0 against the built-in AI. Self-play needs a per-side visibility plane computed in the env layer (sight radius from templates).
+4. **The built-in AI is omniscient.** `ai.cpp` never reads shroud (grep shows no hits). The baseline opponent therefore sees everything. We accept this (it matches the original game) and give the agent fog of war.
+5. **Thread safety.**
+   - ~~`AiController::p()` mutable `static sink[8]`~~ **Done**: it is now a per-controller member. Phase 0 verified that 24 repeated seeds on 12 threads give identical final `worldStateHash`.
+   - `formats::luaOverlayEnabled()` is a mutable static (`lua_vm.cpp:19-22`). It is only read by the sim loader path, which never calls it.
+6. **Unbounded message queue.** `messages_` is drained only by `clearMessages()`. → The env calls it every step.
+7. **No kill-value or per-type building-loss counters.** → Compute them in the env by diffing (§4.2). The engine and savegame format stay untouched.
+
+All engine changes keep the original behaviour: `game_test` and `formats_test` pass with the real data, including every save round trip.
+
+---
+
+## 3. Action space
+
+### 3.1 What the game exposes (all queued, applied at the start of the next tick)
+
+| Category | API (`World::`) |
+|---|---|
+| Unit movement / combat | `orderMove`, `orderStop`, `orderAttackUnit`, `orderAttackBuilding`, `orderAttackTile`, `orderAttackMove`, `orderGroupAttackMove`, `orderGuardSelected`, `orderRetreatSelected`, `smartOrder` |
+| Unit utility | `orderDeploy` (MCV), `orderDockAtRefinery`, `orderRepairUnit` |
+| Production | `orderBuildBuilding`, `orderCancelBuilding`, `orderBuildUnit`, `orderCancelUnit`, `orderUpgrade`, `orderCancelUpgrade`, `orderPlaceBuilding` |
+| Base management | `orderSellBuilding`, `orderRepairBuilding`, `orderSetPrimary`, `orderSetRallyPoint` |
+| Starport | `orderStarportPick`, `orderStarportUnpick`, `orderStarportPurchase`, `orderStarportCancel` |
+| Palace powers | `orderSpecialWeapon(side, behaviour, x, y)` (Death Hand, Fremen, Saboteur, Ornithopter strike) |
+| Turrets | `orderBuildingAttackUnit`, `orderBuildingAttackBuilding` |
+
+Notes:
+- Group orders read `Unit::selected`, which the UI writes directly. The env manages selection itself and never shares `selected` with a human.
+- Harvesters harvest and return automatically; a move order onto spice re-targets them.
+- The built-in AI pushes `World::Order` records into the same `orders_` queue (it is a `friend`), so agent and AI orders take identical paths.
+
+### 3.2 Agent action design (v1: macro + squad control)
+
+There is one decision every **K = 8 ticks** (0.32 s of game time at 25 ticks per game second; chosen in Phase 0, §10).
+
+Each decision is a **masked, autoregressive action** `int32[5] = [verb, building, unit, src_cell, dst_cell]` (`src/rl/env.hpp`):
+
+| Verb | Heads used | Effect |
+|---|---|---|
+| `noop` | — | nothing |
+| `build_building` | building | `orderBuildBuilding` (also resumes a held building) |
+| `place_building` | dst | `orderPlaceBuilding` of the ready building at the legal top-left tile of the cell nearest the base centre (`findBestBasePosition`) |
+| `build_unit` | unit | `orderBuildUnit` |
+| `upgrade` | building | `orderUpgrade` of that template's group |
+| `squad_move` | src, dst | `orderMove` for every squad unit in src to the dst centre |
+| `squad_attack_move` | src, dst | `orderAttackMove` for every armed squad unit in src |
+| `deploy_mcv` | src | `orderDeploy` of an MCV in src that `canDeployMcv` |
+| `sell` | src | `orderSellBuilding` of the most damaged own building in src |
+| `repair` | src | `orderRepairBuilding` of the most damaged repairable own building in src |
+| `special_weapon` | dst | `orderSpecialWeapon` of the first ready palace weapon at the dst centre |
+
+- **Squad units**: own live units except harvesters, carryalls, frigates, worms and palace-weapon units. Harvesting stays automatic.
+- **Verb-conditioned masks**: per env, `uint8[V]` for the verb, then for each verb one row `[building 100 | unit 60 | src G² | dst G²]`. A head whose row is all zero is unused by that verb.
+  - **Build masks** need the item on the sidebar, a free queue (`canUnitBeBuilt`; the building queue is empty or holds that item), and credits ≥ cost.
+  - **Placement**: per cell, the scan over the base bounds ± 6 tiles caches the nearest legal tile.
+  - The masks and the C++ legality checks agree: Phase 1 recorded 0 rejected actions.
+- Dropped from v1: `unit_class` head, cancel, retreat, starport, rally points, auto-place via the AI heuristic. Masked placement turned out sufficient (§11).
+
+**v2**: per-unit control through an entity list and pointer heads, AlphaStar-style. Specified in §12 (Phase 4a).
+
+---
+
+## 4. Observations and rewards
+
+### 4.1 Observation
+
+Agent side 0 sees through its own shroud (`Cell::shroud`, `shrouded(x, y)`).
+
+**Spatial planes**: native map size padded to `S × S`, S = 128. The 43 shipped multiplayer maps are at most 128×128; the 2-player maps run from 48×48 (`2PLAY7/8/10`) to 120×48, 86×86. Optionally pool to G×G for the policy. Channels (≈ 20):
+- `terrain()` class
+- spice amount (`Cell::spice()`)
+- passable for ground (`canUnitUseSquare` mode 3)
+- shroud
+- own units: count and HP by class (4 classes)
+- own buildings: type-group id embedding and HP
+- visible enemy units by class
+- visible enemy buildings
+- own base bounds (`Side::baseMin/Max`)
+- placement mask for the selected building type
+- crates / blooms
+
+**Scalar vector** (≈ 64):
+- credits, cash, spice, storage; `powerOutput`, `powerDemand`, `powerPercent`
+- tech level; game tick (normalized)
+- building, unit and upgrade queue states (`type`, `fraction`, `ready`, `onHold`)
+- own counts per unit type (`unitsExistPerType`) and per building group
+- harvester and carryall counts; palace weapon readiness
+
+**Masks**: one per action head (§3.2), returned with the observation.
+
+Storage: preallocated contiguous `float32`/`uint8` buffers, `[num_envs, ...]`, written by C++.
+
+### 4.2 Reward
+
+All terms are computed per agent step from **deltas** of engine counters. Engine code is not changed.
+
+| Term | Source | Weight (initial) |
+|---|---|---|
+| Win / loss | `gameOver()` + `gameEndState()` (side 0); self-play: elimination via `unitsExist/buildingsExist` | ±1.0 |
+| Spice harvested | Δ`Side::spiceHarvested` (credited in `economy.cpp:534`) | +1e-4 per credit |
+| Enemy value destroyed | the **opponent's (side 1) losses only**: Σ_type `unitCost(type) · Δside1.unitsLostPerType[type]` + building value from the env's diff of side 1's building pool. No attacker attribution: the engine keeps no per-killer counters, so side-1 losses to worms or crushing still count | +1e-4 per credit |
+| Own value lost | same for own side | −1e-4 per credit |
+| Low power | `powerPercent < 100` (a whole game of it ≈ −0.2) | −1e-4 per step |
+| Truncation | tick ≥ T_max = 60,000 (40 game-min; built-in-AI games last 35k-100k ticks, §10) → done. **Treated as terminal in GAE** (no bootstrap: the auto-reset overwrites the final observation). Eval uses the score difference. Horizon ≈ 7,500 decisions → γ = 0.999, GAE λ = 0.95 | — |
+
+- Shaping weights are annealed to 0 over training, leaving the sparse win/loss signal (this avoids reward hacking such as farming harvests instead of winning).
+- Kills by worms and crushing are already credited by the engine (`movement.cpp:500-503`). Kills by special weapons are attributed through `attackerSide`.
+
+---
+
+## 5. Env API (C ABI, `src/rl/d2k_rl.h`) — implemented
+
+```c
+void      d2k_cfg_default(d2k_cfg*);   // ticks_per_step, max_ticks, difficulty, house, credits, tech_level,
+                                       // grid, obs_size, builtin_agent, shaping, seed
+d2k_vec*  d2k_vec_create(const char* data_dir, const char* map, int32_t num_envs, int32_t num_threads, const d2k_cfg*);
+void      d2k_vec_spec(const d2k_vec*, d2k_spec*);       // sizes of every buffer
+int32_t   d2k_vec_reset(d2k_vec*, const d2k_buffers*);   // planes, scalars, masks, rewards, terminated, truncated, info
+int32_t   d2k_vec_step(d2k_vec*, const int32_t* actions /*[N][5]*/, const d2k_buffers*);
+void      d2k_vec_set_shaping(d2k_vec*, float);          // anneal the dense reward terms
+uint64_t  d2k_vec_state_hash(const d2k_vec*, int32_t env);
+void      d2k_vec_free(d2k_vec*);
+const char* d2k_last_error(void);
+```
+
+- **Episodes auto-reset.** On the step an episode ends, the buffers hold its reward, done flags and `info`, together with the first observation of the next episode.
+- **Episode seeds** are `seed + env + N * episode`, so every run is reproducible.
+- `builtin_agent = 1` lets the built-in AI play side 0 (the reference baseline).
+- **Errors:** C++ exceptions become a return code of −1 plus a message from `d2k_last_error()`.
+- **Data sharing:** one `SimRules` and `SimMap` are shared read-only by all worlds.
+- **Determinism:** an episode is fully reproducible from `(seed, action log)`, checked with `worldStateHash`.
+- Python: `tools/rl/d2k_rl/__init__.py` (`VecEnv`). NumPy arrays alias the C buffers; it provides `verb_mask` / `arg_masks` views and `random_actions()`.
+
+---
+
+## 6. Phases and acceptance
+
+| Phase | Work | Acceptance |
+|---|---|---|
+| **0. Bench** ✅ | `d2k_rl` SDL-free loader; `d2k_bench` CLI: skirmish, built-in AI on both sides, tick to the end | Done: §10 |
+| **1. Env core** ✅ | `src/rl/env.{hpp,cpp}` (`Env`, `VecEnv` thread pool), C ABI, `tests/rl_env_test.cpp` | Done: §11 |
+| **2. Python** ✅ | `tools/rl` (uv project): `ctypes` `VecEnv`, `smoke.py` | Done: §11 |
+| **3. PPO vs AI** (running) | `tools/rl/train.py` + `d2k_rl/model.py`; curriculum: AI Easy at agent credits 10,500 → 5,000 → Normal → Hard on `2PLAY10` | Win rate > 90 % vs Easy, then > 50 % vs Hard, on held-out seeds |
+| **4. Generalize** | all MP maps, all 3 houses, randomized setup | Win rate vs Hard across maps |
+| **4a. Entity interface (AlphaStar-style)** | §12: entity list observation, unit-selection and target pointer heads, full command set, transformer entity encoder | §12 acceptance |
+| **5. Self-play** | per-side visibility plane, AlphaStar-style league (main agent, past checkpoints, exploiters, built-in AI), Elo tracking | Monotone Elo; still beats built-in Hard |
+| **6. Integrate (optional)** | Load an exported policy (ONNX → C++ inference) as an in-game AI option | Playable vs human in the SDL frontend |
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Tick throughput too low | Measured: ~1M ticks/s on 12 threads (§10), so the sim is not the bottleneck; NN inference on MPS is |
+| Action space too large to explore | Masks, coarse grid, auto-place verb, economy-only curriculum stage |
+| Omniscient built-in AI with no fog | Accepted; also report win rate vs AI with the agent given full vision, as an ablation |
+| Reward hacking (spice farming) | Anneal shaping to 0; report sparse win rate only |
+| Hidden global state breaking parallel determinism | Phase 1 cross-thread hash test; fall back to process-level parallelism |
+| Game data licensing | Data is read from the user's own install; nothing is redistributed |
+| Mac-only compute ceiling | Phase 0 numbers set the budget; profile sim vs inference share; fall back to larger K or smaller maps before adding hardware |
+
+## 8. Decisions (review 1, 2026-11-28)
+
+| Question | Decision |
+|---|---|
+| Opponent | Built-in AI first: Easy → Normal → Hard. Self-play stays Phase 5 |
+| Hardware | This Mac only (12 cores, MPS) |
+| Control scope v1 | Macro + squad orders on a coarse grid (masked multi-discrete, §3.2). Per-unit micro is v2 |
+| Start map | `2PLAY10.MAP` (48×48), then the 64×64 2-player maps; Atreides vs Harkonnen |
+| Movement | Original (`modernMovement` off) |
+
+Still open: none.
+
+## 9. Game data (resolved)
+
+- Extracted from `Dune 2000 Gruntmods Edition 1.6.7.exe` with `./build/d2k --install-from <exe> --install-only`: 14003 files, 662 MB, 2.2 s.
+- Data dir: `~/Library/Application Support/OpenD2K/Dune 2000/GameData/Dune 2000 Gruntmods Edition 1.6.7/Dune 2000/data` (`bin/`, `maps/`, `Missions/`, ...).
+- Tests and the env use it via `-DD2K_TEST_DATA_DIR="<that path>"`.
+- Multiplayer maps: 43 `<N>PLAY*.MAP` files (0-player 7, 2-player 14, 3-player 1, 4-player 10, 6-player 5, 8-player 6).
+
+## 10. Phase 0 results (2026-11-28)
+
+`d2k_bench`: built-in AI on both sides, 1v1, Normal unless noted, 12 threads, `--repeat 2` (each seed run twice on different threads), max 150k ticks.
+
+| Map | Size | Mean ticks/game | Ticks/s per thread | Ticks/s, 12 threads | Snapshot size | Hash mismatches |
+|---|---|---|---|---|---|---|
+| 2PLAY10 | 48×48 | 35,484 | 123,250 | 1,053,741 | 307 KB | 0 |
+| 2PLAY1 | 64×64 | 93,851 | 109,547 | 1,003,771 | 328 KB | 0 |
+| 8PLAY1 | 128×128 | 64,516 | 114,237 | 978,308 | 473 KB | 0 |
+
+- **Per-call cost:**
+  - World construction: 0.15-1.2 ms.
+  - `saveWorldState`: 21-26 ms.
+  - `loadWorldState`: 0.3-0.8 ms.
+  - → Reset by **constructing a new World**. Snapshots are only for branching/analysis (saving is the slow side).
+- **Memory:** peak RSS 149-161 MB for 12 live worlds plus the shared data, so roughly 10 MB per world [inference].
+- **Credit asymmetry (matters for the curriculum):**
+  - The skirmish gives side 0 (the agent's side) 5,000 credits; the AI gets 7,000 / 10,500 / 14,000 on Easy / Normal / Hard (`world.cpp` skirmish constructor).
+  - With the built-in AI on both sides on 2PLAY10: side 0 won **0/24** vs Normal at 5,000; **10/24** vs Normal at 10,500 (equal credits); **13/24** vs Easy at 5,000.
+  - → The agent's starting credits are a curriculum knob (`d2k_cfg.credits`). The final target is the original 5,000-credit setup.
+  - "The built-in AI playing side 0" is the reference baseline every agent result is compared against.
+- **Budget:** at K = 8, the sim alone could supply ≈ 125k agent-steps/s; the Phase 2 target of ≥ 50k steps/s is bounded by policy inference.
+- **Chosen parameters:** K = 8; N = 128 envs for training (§11); the model needs S = 4G. 2PLAY10 (48×48) uses S = 48, G = 12; 64×64 maps use S = 64, G = 16; 128×128 maps use S = 128, G = 32.
+
+Reproduce (`$D` = the data dir from §9):
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DD2K_BUILD_RL=ON -DD2K_TEST_DATA_DIR="$D"
+cmake --build build --target d2k_bench
+./build/d2k_bench --data "$D" --map 2PLAY10.MAP --games 12 --threads 12 --repeat 2 --max-ticks 150000 [--credits 10500] [--difficulty 0]
+```
+
+## 11. Phase 1-3 results (2026-11-28)
+
+### Files
+
+| Path | Role |
+|---|---|
+| `src/rl/env.{hpp,cpp}` | `Env` (one skirmish: action → orders, masks, observation, reward) and `VecEnv` (thread pool, auto-reset) |
+| `src/rl/scripted.{hpp,cpp}` | hand-scripted macro policy over the action interface (baseline, BC expert) |
+| `src/rl/d2k_rl.h`, `d2k_rl_c.cpp` | C ABI → `build/libd2k_rl_c.dylib` |
+| `tests/rl_env_test.cpp` | ctest `rl_env_test`; `--scripted N` / `--baseline N` win rates |
+| `tools/rl/` (uv project, Python 3.12, torch) | `d2k_rl` binding + `model.py`, `smoke.py`, `train.py`, `evaluate.py`; runs in `tools/rl/runs/` (git-ignored) |
+| `src/game/world.hpp` | `canUnitBeBuilt` made public (mask computation) |
+
+### Phase 1 acceptance (all met)
+
+- **Determinism:** 12 envs × 600 steps of a random masked policy give identical world hashes and reward sums on 1 and 12 threads.
+- **Mask consistency:** 0 rejected actions across 24 episodes of a random masked policy.
+- **Regressions:** `game_test`, `formats_test` and `msvc_literal_check` still pass; all 4 ctest tests pass.
+- **Throughput (C++, random policy, 64 envs, 12 threads):** 156-169k agent-steps/s.
+- **Scripted policy vs AI Easy** on 2PLAY10 at the original 5,000 credits: **14/24 won (58 %)**, 9 lost, 1 truncated; 0 invalid actions.
+  - The built-in AI playing side 0 under the same 60k-tick cap: 10/24 (42 %).
+  - The action API is therefore sufficient to beat the built-in AI.
+
+### Phase 2 acceptance (met)
+
+`smoke.py`, 64 envs: **58,318 agent-steps/s** from Python with numpy-sampled random actions, 0 rejected actions.
+
+### Phase 3 so far
+
+- **Model** (`tools/rl/d2k_rl/model.py`):
+  - A stride-4 patch convolution maps the S × S planes onto the G × G action grid. This requires **S = 4G**; the curriculum map 2PLAY10 uses **S = 48, G = 12**.
+  - Then one residual 3×3 block, a scalar MLP, and autoregressive masked heads: verb → building / unit / src (FiLM on the cell features) → dst (conditioned on src).
+  - Sampling uses plain tensor ops; `torch.distributions` was 3× slower on MPS.
+- **Training throughput on MPS:** ≈ 7k agent-steps/s with N = 128, T = 64, 2 epochs, 4 minibatches. The bound is the PPO update (conv backward on MPS), not the sim. 50M steps ≈ 2 h.
+- **Pure PPO from scratch** (vs Easy, agent credits 10,500, 2.7M steps): 0 wins.
+  - Episodes got longer (600 → 2,500 decisions), so the agent learned to survive.
+  - It harvested no spice: the deploy → power → refinery → place chain is not found by exploration in that budget.
+- **Plan change:**
+  - Phase 3 starts with **behaviour cloning of the scripted policy** (`train.py --bc-steps 3e6`): the expert acts, the loss is its actions' negative log-likelihood plus the value loss.
+  - PPO then fine-tunes from that policy.
+  - Run `easy_bc`: BC NLL fell from 5.4 to ~1.2 per decision.
+- **BC result:** the BC policy at 2.5M steps (`easy_bc/model_300.pt`), sampled, vs AI Easy at 10,500 credits on held-out seeds: **31/48 won (65 %)**, 12k spice harvested per game.
+- **Plain PPO after BC forgets.** Entropy bonus 0.01 with the long, nearly sparse return let the policy drift: entropy 1.3 → 2.4, win rate 0.9 (expert) → 0.18 within 1.5M steps.
+- **Fix (now the default):**
+  - Entropy coefficient 0.001.
+  - A **DAgger-style expert regulariser**: the scripted policy labels every state the agent visits, and `bc_reg` × expert NLL is added to the PPO loss (`--bc-reg 0.5`, annealed to 0 over 20M steps).
+  - Run `easy_ppo` (init from `easy_bc/model_300.pt`): rolling win rate 0.73-0.77 over the first 1.3M PPO steps; entropy stable at ~1.0.
+  - 4k agent-steps/s, because the regulariser costs one extra forward pass.
+- **Episode end fixed:** episodes now end when the frontend would end the game (`gameEndState() != None || gameOver()`). Before, they ended on `gameOver()` alone. The skirmish rules set `lose_` independently of `gameOver_`, so with a third side alive (sandworms) a wiped-out agent could run on to truncation and be logged as outcome 0 instead of a loss. On 2PLAY10 the bench and scripted results are unchanged. `easy_ppo` was resumed from its update-220 checkpoint on the fixed env.
+- **`easy_ppo2`** (corrected rewards, v1.7; init `easy_bc/model_300.pt`): `model_100.pt` (0.8M PPO steps) vs AI Easy at 10,500 credits on 48 held-out seeds: **35 won, 7 lost, 6 truncated (73 %)**, up from 65 % for the BC model. Stage gate: 90 %.
+- **Greedy vs sampled** (`evaluate.py --greedy`): the argmax policy wins **0/48** for both `easy_bc/model_300` and `easy_ppo2/model_100` (39-40 lost, 8-9 truncated).
+  - The expert's choices depend on state the model cannot see (its per-cell attack timers, the every-8th-decision repair), so at most states the most likely single action is `noop` and the argmax agent stalls.
+  - **The stage gates are judged on sampled play**, which is how the policy is trained and how it plays; greedy is reported only as a diagnostic.
+- **Next curriculum steps** (each evaluated with `evaluate.py` on held-out seeds):
+  1. Easy at 10,500 credits
+  2. Easy at 5,000
+  3. Normal at 10,500
+  4. Normal at 5,000
+  5. Hard
+
+  Promote a stage at ≥ 90 % (Easy) / ≥ 50 % (Hard) on 48 held-out episodes; the next stage starts with `--init` from the previous model.
+
+Reproduce Phase 3:
+```sh
+cmake --build build --target d2k_rl_c
+cd tools/rl && uv sync --python 3.12 && cd ../..
+uv run --project tools/rl python tools/rl/train.py --name easy_bc --difficulty 0 --credits 10500 --bc-steps 3e6 --total 3e6
+uv run --project tools/rl python tools/rl/train.py --name easy_ppo --difficulty 0 --credits 10500 --init tools/rl/runs/easy_bc/model.pt --total 40e6
+uv run --project tools/rl python tools/rl/evaluate.py tools/rl/runs/easy_ppo/model.pt --episodes 48
+```
+
+## 12. Phase 4a: AlphaStar-style entity interface (planned)
+
+**Goal:** close the gap to AlphaStar's interface, alongside the v1 macro/squad actions, which stay for comparison and as BC expert targets.
+
+**Gap today:**
+- Map planes and scalars only.
+- Squad actions over grid cells.
+- No unit list, no per-unit or per-target selection.
+- A partial command set.
+
+### 12.1 Observation: entity list (new `d2k_buffers.entities`, `entity_mask`)
+- Up to **E = 256 entities** per env: own units and buildings, plus enemy units and buildings visible through the agent's shroud. When there are more, own entities come first, then the nearest enemies.
+- Per entity, float32 × ~24 features:
+  - side (own/enemy), unit or building, template type, unit class
+  - tile x/y (normalized) and sub-tile offset, health fraction
+  - `UnitState`, facing, armed flag, current target type, attack-move flag, selected-by-last-action
+  - harvester load, building build-up/selling/repairing/primary
+  - weapon cooldown (`reloadDelay`), and the entity's pool slot (for the action mapping)
+- `entity_mask[E]` marks valid rows. A stable `entity_id[E]` (side, slot, `timeAdded`/type) lets the trainer track units across steps.
+- Map planes and scalars stay. The map encoder and the entity encoder are fused, as in AlphaStar.
+
+### 12.2 Actions: autoregressive with pointer heads
+`[verb, building, unit_type, selected_units (≤ 16 pointers into E), target_entity (pointer), target_cell]`
+
+- **New verbs** (mapped to existing `World::order*`):
+
+  | Verb | Order |
+  |---|---|
+  | `attack_unit` / `attack_building` | `orderAttackUnit` / `orderAttackBuilding` |
+  | `move`, `attack_move` | per selected unit |
+  | `stop`, `guard` | — |
+  | `harvest` | move onto spice / `orderDockAtRefinery` |
+  | `repair_unit` | `orderRepairUnit` |
+  | `deploy` | `canDeploy`: MCV, Devastator, thumper |
+  | `cancel_building`, `cancel_unit`, `cancel_upgrade` | — |
+  | `set_primary` | — |
+  | `set_rally` | `orderSetRallyPoint` |
+  | `starport_pick` / `purchase` / `cancel` | — |
+  | turret `attack` | `orderBuildingAttack*` |
+
+- **Unit selection** works like AlphaStar's: a pointer network samples up to 16 units, one at a time, with an "end selection" token. It is masked to own entities that can carry out the verb.
+- **Target entity** is a pointer over visible enemy entities (or own ones, for repair/dock), masked by verb.
+- **Target cell:** a fine grid (S = 4G, the same as v1) or the exact tile via a second, offset head.
+- **Delay head:** "act again in 1-8 ticks" instead of a fixed K = 8. This saves decisions while idle and adds precision in fights, like AlphaStar's delay.
+- **Masks:** every pointer and head is masked by the same game legality checks as v1. Acceptance: still 0 rejected actions.
+
+### 12.3 Model
+- **Entity encoder:** transformer (2-3 layers, 64-128 wide) over E.
+- **Spatial encoder:** the v1 patch-conv. Entity embeddings are scattered onto the map so the two views share information.
+- **Core:** LSTM over decisions. This covers hidden state such as the scripted expert's timers, which today makes greedy play fail (§11).
+- **Heads:** verb → item / unit type → selected units (pointer, autoregressive) → target entity (pointer) → target cell → delay.
+- **Throughput risk:** the transformer and LSTM on MPS. Target ≥ 2k agent-steps/s. If it is too slow, cut E to 128 and the encoder to 2 layers.
+
+### 12.4 Training path
+1. **BC from the v1 scripted expert**, re-expressed in entity actions (its squads become explicit unit selections).
+2. **BC from built-in-AI games:** log the AI's own `orders_` for side 0 in `builtin_agent` mode. These are the "replays" we have, in place of human replays: the AI issues per-unit orders directly into the same queue.
+3. **PPO with the expert-NLL regulariser** (the same recipe as §11) through the Phase 3 curriculum.
+4. **Phase 5 league:**
+   - main agent;
+   - main exploiters that train only against the current main agent;
+   - league exploiters that train against the whole pool;
+   - the built-in AI (Easy / Normal / Hard) as fixed members;
+   - opponents sampled by win rate (prioritised fictitious self-play, PFSP).
+
+### 12.5 Engine and C ABI work
+- Entity extraction and pointer → order mapping live in `src/rl/env.cpp` (read-only over `World`; engine untouched).
+- An order log for built-in-AI BC: a read-only `World::pendingOrders()`-style accessor (or a hook in `processOrder`) so the env can copy side 0's AI orders. This is the only engine-facing addition and keeps the save format and hash unchanged.
+- `d2k_spec` gains `max_entities`, `entity_features` and `max_selected`; `d2k_buffers` gains `entities`, `entity_mask`, `entity_ids` and per-pointer masks.
+- Per-side fog for Phase 5: compute a visibility plane per side in the env from unit and building `sightRadius` (`World` keeps shroud only for `mySide`).
+
+### 12.6 Acceptance
+- 0 rejected actions; determinism across threads; ≥ 2k agent-steps/s on the Mac.
+- BC (entity interface) ≥ the v1 BC model's 65 % vs Easy at 10,500 credits.
+- After PPO, it beats the best v1 checkpoint head-to-head on the Phase 3 curriculum (same seeds, sampled play).
+- Micro check: on a scripted 10-vs-10 tank battle scenario, focus fire with `attack_unit` beats squad attack-move.
+
+## 13. Staying compatible with upstream OpenD2K
+
+The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
+
+### 13.1 Current coupling (local diff against upstream: 9 files, +108 / −42)
+| Kind | Where | Risk on pull |
+|---|---|---|
+| Engine hooks | `World::setAiEnabled`/`aiEnabled`, `canUnitBeBuilt` made public (`world.hpp`, `ai.cpp`) | small conflicts if upstream edits nearby |
+| Thread-safety fix | per-controller AI scratch sink (`ai.cpp`) | genuine bug fix for any multi-world use |
+| Refactor moves | `applyMpTilesetOverride` → `formats/mis`, `buildingArtSizes` → `game/world` (frontend `game_data.cpp` now calls them) | **highest:** `game_data.cpp` changes often upstream |
+| Build | RL block in `CMakeLists.txt` | conflicts with any CMake edit near it |
+| API surface used | `World` order/query functions, `Side`/`Unit`/`Building`/`Cell` fields, `TemplatesBin` | compile errors in `src/rl` only; easy to see and fix |
+| Behaviour | AI, combat, economy, the skirmish setup | silent: same API, different game; trained policies drift |
+
+### 13.2 Rules
+1. **Engine hooks go upstream.**
+   - Offer `setAiEnabled`, the public `canUnitBeBuilt`, the AI sink fix and the two helper moves as one small, generic upstream PR (useful for tools/tests, no behaviour change).
+   - Until merged, keep them as a separate commit (`rl: engine hooks`) so a rebase shows exactly what is ours.
+   - **No new engine edits** without the same treatment; Phase 4a's order log (§12.5) must be read-only.
+2. **All RL code stays out of tree-wide files.**
+   - Move the CMake block to `cmake/RL.cmake`, included behind `option(D2K_BUILD_RL ...)`; the top-level diff becomes one `include()` line.
+   - `src/rl`, `tools/rl`, `tests/rl_env_test.cpp`, `docs/rl-training-plan.md` are new files only.
+3. **One adapter layer.** Only `src/rl/env.cpp`, `sim_data.cpp` and `scripted.cpp` touch engine types. The trainer sees only the C ABI, so engine changes never reach Python.
+4. **Versioned interfaces.**
+   - `d2k_spec.layout_version` (`D2K_RL_LAYOUT_VERSION`, bumped on any obs/mask/action layout change) and `d2k_engine_rev()` = the git tree ids of `src/game` and `src/formats` + `+dirty` (regenerated every build by `cmake/RLRev.cmake`, so RL-only commits do not move it).
+   - `d2k_vec_data_hash()`: SHA-256 over every file the env loads (`bin/*` tables, `Templates.bin`, `DATA.R16`, the map, `_SPAWN.MIS`, `TILEATR`).
+   - Checkpoints store all three as `stamps`; `train.py --init/--resume` and `evaluate.py` refuse a layout mismatch and warn on an engine/data mismatch.
+5. **Behaviour canary after every upstream pull** (`tools/rl/canary.py`, ~70 s). It compares against `tools/rl/canary.json`, committed with the last accepted engine revision:
+   - `rl_env_test` (determinism, 0 rejected actions);
+   - `d2k_bench` outcomes and mean ticks for fixed seeds on 2PLAY10/2PLAY1;
+   - `rl_env_test --scripted 48 --baseline 48` win rates;
+   - `evaluate.py` of the current best checkpoint on 48 held-out seeds.
+
+   A changed mean-ticks or outcome vector means the simulation changed.
+6. **On a behaviour change:**
+   - Re-baseline the canary.
+   - Re-evaluate checkpoints.
+   - If win rates drop more than 10 points, fine-tune from the latest checkpoint (`--init`, a few M steps) rather than retrain. BC + PPO make this cheap.
+   - Keep the pre-update engine commit pinned in the checkpoint for reproducing old results.
+7. **Data overlays.** `sim_data` deliberately reads original binaries only (no `<dataDir>/lua` overlays, no mission mods), so upstream's Lua data pipeline or a user's local edits cannot silently change training. An explicit `--lua-overlays` option can be added later if training on modded rules is wanted.
+8. **Upstream test suite stays green:** `ctest` (`game_test`, `formats_test`) runs in the canary, so an RL hook can never mask an engine regression.
+
+### 13.3 Work items
+| Item | Status |
+|---|---|
+| Split commits: `rl: engine hooks` / `rl: environment + tools` | ✅ `5c23f5b` (hooks) + the RL commit |
+| `cmake/RL.cmake` + `D2K_BUILD_RL` option (default OFF; configure with `-DD2K_BUILD_RL=ON`) | ✅ top-level diff is one `option` + `include` |
+| Stamps: `layout_version`, `engine_rev`, `data_hash` (SHA-256 of every loaded file) in spec and checkpoints; `train.py` / `evaluate.py` refuse a layout mismatch and warn on engine/data changes (`d2k_rl/stamps.py`) | ✅ |
+| `tools/rl/canary.py` + `canary.json` baseline (engine `game:14f0947fc9f0 formats:f0c3b7470149`) | ✅ |
+| Upstream PR for the engine hooks (commit `5c23f5b`) | waiting for the owner's approval |
+| **Final-observation copy**: optional `final_planes` / `final_scalars` buffers. `train.py` adds γ·V(final obs) to a truncated episode's last reward; `rl_env_test` checks it | ✅ |
+| Gymnasium adapter: **not now**. Add only if we want third-party RL libraries or to publish the env. Reasons:<br>• our trainer doesn't need it;<br>• off-the-shelf algorithms ignore our verb-conditioned masks;<br>• it is one more upstream API (1.0 → 1.1 already changed autoreset semantics) to track. | — |
+
+---
+
+## Change log
+- v1 (2026-11-28): initial draft from a code survey of `src/game`, `src/platform`, `CMakeLists.txt`.
+- v1.1 (2026-11-28): game data extracted; map sizes measured (S = 128 confirmed, 48×48 curriculum map); data-folder question closed.
+- v1.2 (2026-11-28): review 1 decisions recorded (built-in AI opponent, Mac-only, macro+squads, 2PLAY10, original movement).
+- v1.3 (2026-11-28): Phase 0 implemented and measured (`d2k_rl`, `d2k_bench`, `setAiEnabled`, per-controller AI sink); K/N/G/S/T_max chosen; credit-asymmetry finding; reset by construction.
+- v1.4 (2026-11-28): Phases 1-2 implemented and accepted (§11); ctypes instead of nanobind, own PPO instead of PufferLib (verb-conditioned masks); action verbs finalized (§3.2); S = 4G model constraint (2PLAY10: S 48, G 12); pure PPO found no economy → BC warm start from the scripted policy added to Phase 3.
+- v1.5 (2026-11-28): BC result (65 % vs Easy); PPO-after-BC forgetting found and fixed with a DAgger-style expert regulariser and a lower entropy bonus; curriculum promotion rule; reproduce commands.
+- v1.6 (2026-11-28): episode termination matches the frontend's game-end rule (env + bench); `d2k_bench` and `libd2k_rl_c` made buildable on Windows (RSS readout guarded, symbols exported).
+- v1.7 (2026-11-28): reward audit fixes:
+  - Kill credit is restricted to the opponent's losses.
+  - The low-power penalty is cut 10× (it could outweigh a win).
+  - Agent-sold buildings are never counted as destroyed (they are marked at the sell order).
+  - Squad orders target the passable tile nearest the cell centre.
+
+  Scripted policy still 14/24 vs Easy. Training restarted as `easy_ppo2` from `easy_bc/model_300.pt`; `easy_ppo` (old rewards) is retired.
+- v1.8 (2026-11-28): greedy-vs-sampled finding (gates judged on sampled play); Phase 4a added (§12):
+  - AlphaStar-style entity list, pointer heads for unit selection and targets, full command set, delay head;
+  - transformer + LSTM model;
+  - BC from the AI's own logged orders;
+  - Phase 5 expanded to a PFSP league with exploiters.
+- v1.9 (2026-11-28): §13 upstream compatibility:
+  - engine hooks isolated and proposed upstream;
+  - RL build behind `D2K_BUILD_RL`;
+  - versioned ABI/engine/data stamps in checkpoints;
+  - behaviour canary after each pull;
+  - retrain/fine-tune policy on drift.
+- v1.10 (2026-11-28): Gymnasium decided against for now (§13.3). Its one useful piece, the final observation for truncation bootstrap, is planned natively.
+- v1.11 (2026-11-28): §13 work items done:
+  - engine hooks committed separately (`5c23f5b`);
+  - RL build behind `D2K_BUILD_RL` (`cmake/RL.cmake`, `cmake/RLRev.cmake`);
+  - layout/engine/data stamps in spec and checkpoints, with checks;
+  - final-observation buffers and truncation bootstrap;
+  - `tools/rl/canary.py` with its baseline.
+
+  `easy_ppo2/model_600`: 42/48 won, 0 lost (87.5 %) vs Easy at 10,500.

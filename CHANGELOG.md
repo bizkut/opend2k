@@ -3,6 +3,15 @@
 All notable changes to OpenD2K. Versions follow `MAJOR.MINOR.PATCH`; while the major version is 0,
 any release may change settings or save games (old saves keep loading where possible).
 
+## Unreleased
+
+### Developer tools
+- **Reinforcement-learning environment** (docs/rl-training-plan.md):
+  - A headless 1v1 skirmish environment over the unchanged simulation, in `src/rl`. It has masked macro and squad actions, map planes, rewards from the game's own statistics, and a thread pool.
+  - A C ABI (`libd2k_rl_c`) with a Python/PyTorch trainer in `tools/rl`.
+  - `d2k_bench`, a throughput benchmark (about 1M game ticks/s on 12 threads).
+  - `rl_env_test` checks determinism across threads and that the action masks match the game's own legality checks.
+
 ## 0.0.3 — 2026-11-21
 
 ### Graphics presets
