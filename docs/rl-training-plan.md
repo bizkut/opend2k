@@ -432,6 +432,32 @@ cmake --build build --target d2k_bench
     - Gate: ≥ 90 % overall on 144 games (teacher average ≈ 90 %).
     - The real question is whether memory lets the agent beat its teacher for the first time; the per-house rates are compared with the teacher's 94 / 86 / 91 %.
   - The BC-phase KL diagnostic can show huge values: the Atreides-trained model gives some Harkonnen/Ordos expert actions log-prob ≈ −44, and exp of the change overflows the estimate. It is not used by the BC loss.
+- **`all_easy10500` result (memory + all houses):**
+  - The 144-game gate peaked at 87.5 % (`model_1600`, Harkonnen 88 % > teacher 86 %). Checkpoints 1700-2100 did not beat it, so the stall rule fired; stopped at 21M steps.
+  - **On 432 games the same checkpoint is 79 %** (343 / 33 / 56): Atreides 83 %, Harkonnen 67 %, Ordos 88 %. The teacher on 432 random-house games is **90 %** (389 / 16 / 27), the built-in AI 88 %.
+  - The 87.5 % was selection on noise (the best of 25 checkpoints at ±6 points). **Promotion now needs confirmation on 432 games.**
+- **Imitation diagnosis** (`model_1600`, the teacher acting, 64 envs × 1,500 decisions):
+
+  | Head | Times used | NLL | Argmax agrees with teacher |
+  |---|---|---|---|
+  | verb | 96,000 | 0.88 | 66.8 % |
+  | building | 722 | 0.61 | 74.0 % |
+  | unit | 1,634 | 0.00 | 100 % |
+  | src | 25,767 | 1.01 | 64.0 % |
+  | dst | 17,260 | 0.82 | 66.8 % |
+
+  - Teacher verb mix: noop 70 %, attack-move 17.3 %, repair 9.4 %, build/place/unit ≈ 3 %.
+  - **Cause:** two timers inside the teacher (§11 greedy finding).
+    - Repair is tried only on every 8th decision.
+    - Each cell's squad is sent at most every 40 decisions.
+
+    The observation shows neither, so the noop/attack/repair choice (97 % of decisions) is unpredictable, and the memory did not learn 144 per-cell 40-step counters.
+  - **What is learnable is learned:** the unit head is 100 %.
+  - **Fix (proposed, Phase 4a step 2): make the teacher a function of what the agent can observe.**
+    1. Repair whenever a repairable building exists (drop the every-8th-decision rule).
+    2. A new observation plane, "decisions since a squad order was last issued from this cell" (clamped at 40, kept by the env for whoever acts), which the teacher's cooldown reads instead of its private counters.
+
+    This is a layout change (planes 22 → 23, `D2K_RL_LAYOUT_VERSION` 2), so checkpoints restart from BC. Expected: argmax agreement close to 100 %, the agent ≈ the teacher, and PPO then has to go beyond it.
 
 Reproduce Phase 3:
 ```sh
@@ -622,3 +648,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.19 (2026-11-28): stage-2 stall recorded; remedy run `easy5k_bc2` (from `model_800`, BC again, `bc_reg` 1.0, lr 1e-4).
 - v1.20 (2026-11-28): stage-2 remedy stalled at a best of 59.7 %; credit step Easy at 7,750 (teacher 81 %, built-in 77 %, agent 66 %); `easy7750` run; Phase 4a is the fallback if it stalls.
 - v1.21 (2026-11-28): correction (the teacher wins 94 % at Easy 10,500, not 65 %; the agent never beat it); `easy7750` stalled at 78.5 %, so Phase 3 ends; Phase 4a step 1: LSTM memory + all three houses (`--house -1`, house one-hot, per-house evaluation); run `all_easy10500`.
+- v1.22 (2026-11-28): the memory run tops out at 79 % on 432 games (teacher 90 %); 432-game confirmation is required for promotion; per-head imitation diagnosis finds the teacher's private timers as the cause; proposed fix (observable teacher + order-recency plane).
