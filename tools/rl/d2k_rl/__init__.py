@@ -106,6 +106,8 @@ def _load(path: str | None):
     lib.d2k_scripted_create.restype = C.c_void_p
     lib.d2k_scripted_act.argtypes = [C.c_void_p, C.POINTER(_Buffers), C.c_void_p]
     lib.d2k_scripted_free.argtypes = [C.c_void_p]
+    if hasattr(lib, "d2k_scripted_set_micro"):  # libraries built before the tank-battle scenario lack it
+        lib.d2k_scripted_set_micro.argtypes = [C.c_void_p, C.c_int32]
     _lib = lib
     return lib
 
@@ -200,6 +202,8 @@ class VecEnv:
         """Actions of the hand-scripted policy (src/rl/scripted.hpp) for the current observation."""
         if self._scripted is None:
             self._scripted = self._lib.d2k_scripted_create(self._h)
+            if getattr(self, "micro", 0):
+                self._lib.d2k_scripted_set_micro(self._scripted, self.micro)
         out = np.zeros((self.num_envs, self.spec["action_heads"]), np.int32)
         self._lib.d2k_scripted_act(self._scripted, C.byref(self._buf), out.ctypes.data)
         return out

@@ -66,6 +66,8 @@ def parse():
     ap.add_argument("--scenario", type=int, choices=(0, 1), default=0)
     ap.add_argument("--battle-units", type=int, default=10)
     ap.add_argument("--opponent", type=int, choices=(0, 1), default=0)
+    ap.add_argument("--micro", type=int, choices=(0, 1), default=0,
+                    help="tank battle: the teacher copied in BC is 0 attack-move / 1 focus fire")
     ap.add_argument("--recurrent", action="store_true", help="LSTM memory over decisions (Phase 4a)")
     ap.add_argument("--obs-size", type=int, default=48)
     ap.add_argument("--grid", type=int, default=12)
@@ -109,6 +111,7 @@ def main():
                  house=a.house, obs_size=a.obs_size, grid=a.grid, ticks_per_step=a.ticks_per_step,
                  max_ticks=a.max_ticks, seed=a.seed * 100003, building_kill_bonus=a.building_kill_bonus,
                  time_penalty=a.time_penalty, scenario=a.scenario, battle_units=a.battle_units, opponent=a.opponent)
+    env.micro = a.micro
     spec = env.spec
     model = Policy(spec, recurrent=a.recurrent).to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr, eps=1e-5)
