@@ -805,10 +805,12 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
   - Focus fire beats attack-move by ~20 points from either side, so targeting is worth learning.
   - The mirror match-ups are not exactly 50 % (55.6 % and 43.5 %): the sides are not perfectly symmetric (order processing or placement). Compare policies against the same opponent, not against 50 %.
 - Checks: full games unchanged (teacher v3 Normal 10,500 301 / 51 / 80, Easy 10,500 427 / 0 / 5); ctest 4/4; battle deterministic on 1 vs 12 threads with 0 rejected random actions; ~100k random steps/s.
-- **Step 2 (running): `battle_ppo1`.** PPO from `m1_easy10500/model_600` against opponent 0, `--scenario 1 --max-ticks 3000 --total 5e6 --bc-reg 0`, using the `build-dev` library (`D2K_RL_LIB`).
+- **Step 2: battle PPO.**
   - Baselines on the selection games (seed 920000001): attack-move 253 / 179 = 58.6 %, focus fire 334 / 98 = 77.3 %. Target: beat 77.3 % there, then confirm on seed 930000001 (focus fire 75.5 %).
   - `--bc-reg 0` on purpose: in the battle the teacher is plain attack-move, the baseline to beat.
-  - **Open issue:** with `--bc-reg 0.5` (the default) battle PPO ran ~100× slower (13 steps/s; no update finished in 150 s, against ~7 s per update with `--bc-reg 0`). `D2K_PROFILE=1` prints per-update rollout / update times. The cause in the regulariser's expert forward pass is not found yet; it matters before PPO in full games, which uses the regulariser.
+  - **`battle_ppo1` (from `m1_easy10500/model_600`, `--ent 0.001`) collapsed:** by update 10 it won 1 % (lost 98 %), with entropy, policy loss and KL all 0.000. The copied skirmish policy is near-deterministic and mostly "noop"/"repair", so it idles while the enemy attacks and PPO has nothing to learn from. Stopped.
+  - **`battle_ppo2`:** from a fresh model, `--ent 0.01`, otherwise the same (`--scenario 1 --max-ticks 3000 --total 5e6 --bc-reg 0`, `build-dev` library via `D2K_RL_LIB`).
+  - **Unresolved slowdown:** the first launch with the default `--bc-reg 0.5` ran at 13 steps/s; the sampled process was waiting on MPS syncs. With `--bc-reg 0` a profiled run (`D2K_PROFILE=1`) did each update in ~5-7 s. A `--bc-reg 0.5` profiled run printed no update within 150 s, but its exit status was lost and it shared the GPU with two other runs. So the regulariser is the working hypothesis, not a confirmed cause. Needs a timed first update with `--bc-reg 0.5` on an idle GPU before PPO in full games (which uses the regulariser).
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -940,4 +942,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.46 (2026-11-29): `tools/rl/curriculum.py` driver; curriculum v3 (teacher v3, entity interface) started.
 - v1.47 (2026-11-29): v3 stage 1 stalled at ~57 % (rare gather/attack orders copied 4-40 %); `--verb-balance 0.5` (sqrt inverse order-type frequency) in the imitation loss; curriculum v3b started.
 - v1.48 (2026-11-29): milestone 2 step 1: tank-battle scenario (10 v 10 combat tanks, scripted opponents); focus fire 75.5 % vs attack-move 55.6 % against an attack-move opponent.
-- v1.49 (2026-11-29): battle PPO (`battle_ppo1`, bc-reg 0) started; baselines on seed 920000001 (attack-move 58.6 %, focus 77.3 %); `D2K_PROFILE` timers; open issue: bc-reg > 0 makes battle PPO ~100× slower.
+- v1.49 (2026-11-29): battle PPO started (`battle_ppo1` collapsed at entropy 0 from the copied model; `battle_ppo2` from scratch, ent 0.01); baselines on seed 920000001 (attack-move 58.6 %, focus 77.3 %); `D2K_PROFILE` timers; unresolved: default bc-reg run was ~100× slower (hypothesis, not confirmed).
