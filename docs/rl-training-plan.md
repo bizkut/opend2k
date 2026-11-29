@@ -15,12 +15,10 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
   | Normal 5,000 | 23.8 % | 3.0 % |
   | Hard 10,500 | 13.2 % | 1.2 % |
 
-- **Interface:** layout 4 (§12.7, §12.12). Entity list (128), per-unit verbs with unit selection and target pointer, and the teacher's rally/defence inputs.
-- **Copying curriculum on teacher v3** (`tools/rl/curriculum.py`, §12.10-12.12):
-  - Stage 1 (Easy 10,500) is not passed yet; the gate is 95.8 % held-out.
-  - Best so far: `v3c_easy10500/model_700`, 90.7 % held-out. `v3d` (6M more steps from it) did not improve: checkpoints 100-300 scored 86.8-89.1 % on the selection set, so it was stopped.
-  - Running: **`v3e`**, the same continuation on layout 5 (fix 3, §12.13).
-  - Remaining gap: attack timing (83 % agreement) and attack destination (92 %).
+- **Interface:** layout 5 (§12.7, §12.12-12.13). Entity list (128), per-unit verbs with unit selection and target pointer, and the teacher's rally, defence and attack-target inputs.
+- **Copying curriculum on teacher v3** (`tools/rl/curriculum.py`, §12.10-12.14):
+  - Stage 1 (Easy 10,500) **accepted by the owner at 93.3 % held-out** (gate 95.8 %), as `runs/v4_easy10500.pt`. The rest is late-game stalls from compounding error; DAgger made it worse (§12.14).
+  - Running: **curriculum `v4`**, stages 2-7 from that model.
 - **Tank battle (milestone 2, §12.11):** RL after copying focus fire wins **85.3 %** against 76.5 % for scripted focus fire (864 held-out battles), `runs/battle_rl_best.pt`. This is the first result beyond a hand-written player. Transfer to full games is untested; two scripted focus-fire rules made the full-game teacher worse.
 - **Superseded:** the layout-2 copying curriculum on teacher v1 (stages 1-5, v1.31-v1.40). Paired result: level with teacher v1 except Normal 10,500 (+9) and 7,500 (+5); Easy 5,000 was 4.4 points behind.
 
@@ -28,7 +26,7 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
 
 | # | Step | Gate / decision point |
 |---|---|---|
-| 1 | Finish stage 1 (`v3e`, fix 3: the teacher's attack target as observation planes, §12.13). If still short: the owner decides the gate | ≥ 95.8 % held-out |
+| 1 | ✅ Stage 1 accepted at 93.3 % held-out (owner decision, §12.14) | — |
 | 2 | Copying stages 2-7 on teacher v3 (Easy 5,000 → Normal 10,500 / 7,500 / 6,250 / 5,000 → Hard 10,500), automatic via the driver | Within 3 points of the teacher's held-out rate (table above) |
 | 3 | Resolve the `--bc-reg` slowdown: a timed first update on an idle GPU, then fix it. PPO in full games uses the regulariser | ≥ 1,000 steps/s with `--bc-reg 0.5` |
 | 4 | **Full-game PPO** from the copied models, starting at Normal 10,500 (teacher 65 %) | Beat teacher v3 on paired held-out games; this is the first "beyond the teacher" test in full games |
@@ -905,6 +903,10 @@ Owner: "diagnose a few of the time-limit games first", then "implement DAgger an
   - The labels are always the teacher's action on the visited state.
   - Default 0 (unchanged behaviour).
 - **Run `v3f`:** `curriculum.py --prefix v3f --dagger 0.5 --init runs/v3e_easy10500/model_500.pt`. Half the games are driven by the model; stage 1 gate ≥ 95.8 % held-out.
+  - Result: **worse.** Checkpoints 100 / 200 / 300 scored 87.7 / 87.5 / 87.5 % (selection), starting from a 93.3 % model; time-limit games rose from 22 to 47. Stopped at ~3.8M steps.
+  - Untested explanations: the model's own drifting games may crowd out the teacher's clean ones; labels in stuck states may be inconsistent.
+- **Decision (owner): stage 1 accepted at 93.3 % held-out** (`v3e_easy10500/model_500` → `runs/v4_easy10500.pt`), below the 95.8 % gate. The remaining late-game stalls are left for RL, which learns from wins.
+- **Curriculum v4** (stages 2-7, no DAgger): `curriculum.py --prefix v4 --init runs/v4_easy10500.pt`. Stage 1 is skipped because the promoted file exists.
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -1048,3 +1050,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.58 (2026-11-29): target-plane mismatches were a truncation bug (27) and missing planes without a base (16), not rounding at radii; fixed, now 100 % match in three settings; v3e relaunched.
 - v1.59 (2026-11-29): copying stalls from compounding error (the model fails to launch gathered armies; at teacher-launch states it attacks 6 % of the time); DAgger added (`--dagger`, whole games driven by the model).
 - v1.60 (2026-11-29): v3e stage 1 held-out 93.3 % (best yet, gate 95.8 %); DAgger run v3f started from it.
+- v1.61 (2026-11-29): DAgger (v3f) made stage 1 worse (87.5 %); owner accepted stage 1 at 93.3 %; curriculum v4 continues with stage 2.
