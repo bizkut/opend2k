@@ -18,7 +18,9 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
 - **Interface:** layout 5 (§12.7, §12.12-12.13). Entity list (128), per-unit verbs with unit selection and target pointer, and the teacher's rally, defence and attack-target inputs.
 - **Copying curriculum on teacher v3** (`tools/rl/curriculum.py`, §12.10-12.14):
   - Stage 1 (Easy 10,500) **accepted by the owner at 93.3 % held-out** (gate 95.8 %), as `runs/v4_easy10500.pt`. The rest is late-game stalls from compounding error; DAgger made it worse (§12.14).
-  - Running: **curriculum `v4`**, stages 2-7 from that model.
+  - Stage 2 (Easy 5,000) **passed: 300 / 66 / 66 = 69.4 %** held-out vs teacher 70.6 % (`runs/v4_easy5000.pt`).
+  - Stage 3 (Normal 10,500) **missed**: selection 51.6 / 47.5 / 50.0 / 51.4 / 52.8 / **55.6** / 54.6 %; `model_600` held-out 242 / 77 / 113 = 56.0 % vs teacher 65.3 % (gate 62.3 %). The gap is losses (77 vs 47) and time-limit games (113 vs 103).
+  - Owner's decision: stop copying here, keep `model_600` (`runs/v4_normal10500_best.pt`), go to roadmap steps 3-4.
 - **Tank battle (milestone 2, §12.11):** RL after copying focus fire wins **85.3 %** against 76.5 % for scripted focus fire (864 held-out battles), `runs/battle_rl_best.pt`. This is the first result beyond a hand-written player. Transfer to full games is untested; two scripted focus-fire rules made the full-game teacher worse.
 - **Superseded:** the layout-2 copying curriculum on teacher v1 (stages 1-5, v1.31-v1.40). Paired result: level with teacher v1 except Normal 10,500 (+9) and 7,500 (+5); Easy 5,000 was 4.4 points behind.
 
@@ -27,9 +29,9 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
 | # | Step | Gate / decision point |
 |---|---|---|
 | 1 | ✅ Stage 1 accepted at 93.3 % held-out (owner decision, §12.14) | — |
-| 2 | Copying stages 2-7 on teacher v3 (Easy 5,000 → Normal 10,500 / 7,500 / 6,250 / 5,000 → Hard 10,500), automatic via the driver | Within 3 points of the teacher's held-out rate (table above) |
-| 3 | Resolve the `--bc-reg` slowdown: a timed first update on an idle GPU, then fix it. PPO in full games uses the regulariser | ≥ 1,000 steps/s with `--bc-reg 0.5` |
-| 4 | **Full-game PPO** from the copied models, starting at Normal 10,500 (teacher 65 %) | Beat teacher v3 on paired held-out games; this is the first "beyond the teacher" test in full games |
+| 2 | ✅ Copying stages 2-3; stage 3 missed and copying stopped there (owner) | Within 3 points of the teacher's held-out rate |
+| 3 | ✅ `--bc-reg` cost in full games (Normal 10,500, same checkpoint, idle GPU): update 3.2 s without, 6.3 s with (the extra pass; ~2,050 vs ~1,150 steps/s). The battle-only 100× was not reproduced; no profiling needed | ≥ 1,000 steps/s ✅ |
+| 4 | **Full-game PPO**, running as `ppo_n10500` from `v4_normal10500_best.pt` (56.0 % held-out): `--total 20e6 --lr 1e-4 --ent 0.003 --bc-reg 0.5` | Beat teacher v3 (65.3 %) on paired held-out games; the first "beyond the teacher" test in full games |
 | 5 | **Battle-skill transfer:** mix tank-battle episodes into full-game PPO, starting from the step-4 model plus battle training | Full-game win rate above step 4 without battles, paired games |
 | 6 | Harder settings with PPO: Normal 5,000 (the original setup), then Hard 10,500 and Hard 5,000 | Beat the teacher and the built-in AI in our seat |
 | 7 | Phase 4: other maps. Phase 5: self-play league (needs per-side fog) | §6 |
@@ -1051,3 +1053,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.59 (2026-11-29): copying stalls from compounding error (the model fails to launch gathered armies; at teacher-launch states it attacks 6 % of the time); DAgger added (`--dagger`, whole games driven by the model).
 - v1.60 (2026-11-29): v3e stage 1 held-out 93.3 % (best yet, gate 95.8 %); DAgger run v3f started from it.
 - v1.61 (2026-11-29): DAgger (v3f) made stage 1 worse (87.5 %); owner accepted stage 1 at 93.3 %; curriculum v4 continues with stage 2.
+- v1.62 (2026-11-29): stage 2 passed (69.4 vs 70.6 %); stage 3 missed (56.0 vs 65.3 %), copying stopped (owner); bc-reg costs 2× in full games (not 100×); full-game PPO `ppo_n10500` started.
