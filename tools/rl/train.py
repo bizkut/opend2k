@@ -97,6 +97,8 @@ def parse():
     ap.add_argument("--resume", default="")
     ap.add_argument("--init", default="", help="checkpoint whose weights start this run")
     ap.add_argument("--bc-steps", type=float, default=0, help="agent steps of behaviour cloning first")
+    ap.add_argument("--dagger", type=float, default=0.0,
+                    help="behaviour cloning: share of env steps driven by the model's own action (labels stay the teacher's)")
     return ap.parse_args()
 
 
@@ -155,6 +157,7 @@ def main():
     env.reset()
     state = model.initial_state(N, dev)
     next_done = torch.zeros(N, device=dev)
+    model_driven = torch.full((N,), -1, dtype=torch.long, device=dev)  # DAgger: -1 = not drawn yet
     recent = deque(maxlen=200)  # (outcome, return, length, ticks, invalid)
     log = open(run / "log.csv", "a", newline="")
     writer = csv.writer(log)
@@ -182,10 +185,22 @@ def main():
             if bc or bc_reg > 0:
                 experts[t] = torch.from_numpy(env.scripted_actions()).to(dev)
             with torch.no_grad():
-                act, logp, _, v, state = model(planes[t], scalars[t], masks[t], entities[t], entity_masks[t], experts[t] if bc else None,
-                                               state=state, done=next_done)
+                act, logp, _, v, state_next = model(planes[t], scalars[t], masks[t], entities[t], entity_masks[t],
+                                                    experts[t] if bc else None, state=state, done=next_done)
+                drive = act
+                if bc and a.dagger > 0:
+                    # DAgger (plan §12.14): the labels stay the teacher's actions on every visited
+                    # state, but a share of the games is played by the model's own sampled actions,
+                    # so it also learns in the states its own mistakes lead to (a whole game each:
+                    # per-step mixing would let the teacher undo the mistake on the next step).
+                    own, *_ = model(planes[t], scalars[t], masks[t], entities[t], entity_masks[t], None,
+                                    state=state, done=next_done)
+                    restart = next_done.bool() | (model_driven < 0)
+                    model_driven = torch.where(restart, (torch.rand(N, device=dev) < a.dagger).long(), model_driven)
+                    drive = torch.where(model_driven.bool().unsqueeze(1), own, act)
+                state = state_next
             actions[t], logps[t], values[t] = act, logp, v
-            env.step(act.cpu().numpy().astype(np.int32))
+            env.step(drive.cpu().numpy().astype(np.int32))
             rewards[t] = torch.from_numpy(env.rewards).to(dev)
             # Truncated (time limit, not decided): bootstrap from the episode's own last
             # observation, which the env kept before the auto-reset.

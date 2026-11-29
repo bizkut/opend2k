@@ -888,6 +888,22 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
   - Fixed: the tile is rounded, and the planes (and the field centroid) are also computed without a base in a skirmish. The tank battle still has none; the layout-4 entity features stay base-only.
   - After the fix: **2,723 / 2,723** (Normal 10,500), **1,070 / 1,070** (Normal 5,000), **579 / 579** (Hard 10,500). Teacher unchanged (301 / 51 / 80); ctest 4/4.
 - **Run `v3e`:** `curriculum.py --prefix v3e --init runs/v3c_easy10500/model_700.pt`; stage 1 gate ≥ 95.8 % held-out. The first launch trained a few minutes on the buggy planes; it was deleted and relaunched on the fixed build.
+  - Selection results, checkpoints 100-600: 89.8 / 80.6 / 91.4 / 86.3 / **93.3** / 86.8 %. Losses fell to 5-9 per 432; the gap is time-limit games.
+
+### 12.14 Why copying stalls: compounding error; DAgger (v1.59)
+Owner: "diagnose a few of the time-limit games first", then "implement DAgger and re-run stage 1".
+- **Side-by-side games** (72 games, seed 920000001, `v3e/model_100` vs teacher on the same seeds): the model won 62 with 8 time-limit games; the teacher won 67 with 4.
+  - In the model's time-limit games the army gathered and then did not launch. Game 18: 12 idle units stood at the rally point from tick 27k to 36k; the teacher won that seed at 15.6k.
+  - Game 48: the army (16-19 units) never gathered at the rally point at all.
+- **At the teacher's launch moments** (≥ 12 idle units at the rally point), while the model plays its own game: 10,226 such states over 4,000 steps × 72 games.
+  - The model's order there: noop 52 %, rally move 34 %, repair 7 %, **attack together 6 %**. When it does launch, the units match the teacher's 108 / 646 times and the destination 531 / 646.
+  - The count is high because a missed launch persists: the state repeats.
+- **Cause: compounding error.** In copying, the teacher drives and launches at once, so "army waiting at the rally point" appears once per wave and almost never in training. The model's own misses lead to states it has not seen. That is why a lower copying loss stopped turning into wins.
+  - Supporting measurement: on games where the model drives, its copying loss is 1.6, against 0.07 on teacher-driven games.
+- **DAgger** (`train.py --dagger p`, `curriculum.py --dagger`):
+  - Each game is played either by the teacher or by the model's own sampled actions, chosen with probability p when the game starts. A whole game, because per-step mixing would let the teacher undo the mistake on the next step.
+  - The labels are always the teacher's action on the visited state.
+  - Default 0 (unchanged behaviour).
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -1029,3 +1045,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.56 (2026-11-29): status rewritten ("Where we are", roadmap with gates); phases 3 and 4a updated; teacher-v1 curriculum summarised as superseded.
 - v1.57 (2026-11-29): v3d stalled (87-89 %); fix 3: layout 5 adds the teacher's attack-target planes (shared `attackTarget()`); curriculum v3e started.
 - v1.58 (2026-11-29): target-plane mismatches were a truncation bug (27) and missing planes without a base (16), not rounding at radii; fixed, now 100 % match in three settings; v3e relaunched.
+- v1.59 (2026-11-29): copying stalls from compounding error (the model fails to launch gathered armies; at teacher-launch states it attacks 6 % of the time); DAgger added (`--dagger`, whole games driven by the model).

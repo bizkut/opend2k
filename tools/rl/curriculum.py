@@ -54,6 +54,7 @@ def main():
     ap.add_argument("--steps", type=float, default=6e6, help="behaviour-cloning steps per stage")
     ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--verb-balance", type=float, default=0.5, help="train.py --verb-balance (plan §12.10)")
+    ap.add_argument("--dagger", type=float, default=0.0, help="train.py --dagger (plan §12.14)")
     ap.add_argument("--margin", type=float, default=0.03, help="allowed shortfall below the teacher")
     ap.add_argument("--select-seed", type=int, default=920000001)
     ap.add_argument("--heldout-seed", type=int, default=940000001)
@@ -69,7 +70,7 @@ def main():
         run.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, str(HERE / "train.py"), "--name", run.name, "--house", "-1", "--difficulty", str(diff),
                "--credits", str(credits), "--init", str(prev), "--bc-steps", str(a.steps), "--total", str(a.steps),
-               "--lr", str(a.lr), "--verb-balance", str(a.verb_balance)]
+               "--lr", str(a.lr), "--verb-balance", str(a.verb_balance), "--dagger", str(a.dagger)]
         with (run / "stdout.log").open("a") as out:
             train = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
         scores: dict[str, dict] = {}
