@@ -40,6 +40,7 @@ enum Verb : int {
 constexpr int kBuildingItems = formats::kMaxBuildingTypes;  // 100
 constexpr int kUnitItems = formats::kMaxUnitTypes;          // 60
 constexpr int kMaxEntities = 128, kEntityFeatures = 24;
+constexpr std::size_t kMaxOwnUnitEntities = 96;  // own units beyond this are not listed (nor selectable)
 constexpr int kActionHeads = 6 + kMaxEntities;
 constexpr int kPlanes = 23;
 constexpr int kScalars = 256;

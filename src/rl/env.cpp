@@ -154,7 +154,9 @@ void Env::collectEntities() {
     World& w = *world_;
     entities_.clear();
     const Side& own = w.sides()[kAgent];
-    for (int i = own.firstUnit; i != -1; i = own.nextObject(i))
+    // Own units take at most kMaxOwnUnitEntities slots, so own buildings and enemies stay visible
+    // with a huge army (teacher games at Easy 10,500 reached 144 own units).
+    for (int i = own.firstUnit; i != -1 && entities_.size() < kMaxOwnUnitEntities; i = own.nextObject(i))
         if (!inactive(own.units[i])) entities_.push_back({kAgent, i, false});
     for (int i = own.firstBuilding; i != -1; i = own.nextObject(i))
         if (own.buildings[i].alive) entities_.push_back({kAgent, i, true});

@@ -701,7 +701,7 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 
 | Item | §12 plan | Milestone 1 |
 |---|---|---|
-| Entities | E = 256 | **E = 128** (own first; the 48×48 map rarely fills it), F = 24 |
+| Entities | E = 256 | **E = 128**, own units first but at most 96 of them (v1.44), F = 24 |
 | Unit selection | autoregressive pointer, ≤ 16 units | **per-entity Bernoulli bits** masked to eligible own units; simpler and one forward pass |
 | Verbs | full command set | `sel_move`, `sel_attack_move`, `sel_attack` (target pointer), `sel_stop`; v2 squad verbs masked off |
 | Delay head | 1-8 ticks | **not yet** (K = 8) |
@@ -714,6 +714,8 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 - **Equivalence results (paired games, seed 930000001):** the layout-3 teacher equals the layout-2 teacher exactly in all four settings checked: Easy 10,500 380 / 20 / 32, Normal 10,500 144 / 243 / 45, Normal 5,000 74 / 334 / 24, Hard 10,500 25 / 396 / 11. Easy 10,500 is the richest setting (most own units), so entity ordering and the E = 128 cut do not change play.
 - **Layout-2 checkpoints stay measurable:** a worktree of `e5d0a36` (last layout-2 commit) builds the old library, and its own `tools/rl` evaluates old checkpoints on the same games (the engine is unchanged, so seeds give the same games). Stage 1 there: **378 / 21 / 33 = 87.5 %** (teacher 88.0 %).
 - **Milestone 1 gate:** the entity-interface BC model within 3 points of stage 1 on these paired games, i.e. **≥ 84.5 %**, judged after a fresh-seed re-score of the selected checkpoint.
+- **Milestone 1 result:** `m1_easy10500` (copying teacher v1, 6M steps) scored 79.2 / 87.0 / 84.7 / 86.1 / 87.3 / **89.1** / 87.5 % for checkpoints 100-700 (seed 920000001). `model_600` re-scored on the paired games: **375 / 22 / 35 = 86.8 %**, vs stage 1's 87.5 %. **Passes the ≥ 84.5 % gate**; training ran at ~2,200 steps/s (≥ 2k). The entity interface copies the teacher as well as the old one.
+- **Entity slots (v1.44):** with own units listed first, a 128+ unit army pushed every own building and enemy out of the list (4 of 72 teacher-v2 games at Easy 10,500, none at Normal or Hard). Own units now take at most 96 slots. Paired teacher results: Normal 10,500 unchanged, Easy 10,500 one game different.
 
 ### 12.8 Teacher v2 (v1.43; owner: "investigate the teacher's Harkonnen games and fix it", then "do the recommended order" for all houses)
 **Diagnosis** (per-game timelines, all houses, 72 games each, recorded with `tools/rl`'s binding):
@@ -731,7 +733,7 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 
 | Setting | Teacher v1 | MCV fix only | **Teacher v2** | Built-in AI in our seat |
 |---|---|---|---|---|
-| Easy 10,500 | 380 / 20 / 32 = 88.0 % | 91.9 % | **424 / 0 / 8 = 98.1 %** | — |
+| Easy 10,500 | 380 / 20 / 32 = 88.0 % | 91.9 % | **423 / 0 / 9 = 97.9 %** (v1.44 entity cap; 424 / 0 / 8 before) | — |
 | Easy 5,000 | 66.9 % | 71.1 % | **335 / 54 / 43 = 77.5 %** | 45.4 % |
 | Normal 10,500 | 33.3 % | 36.8 % | **268 / 102 / 62 = 62.0 %** | 19.2 % |
 | Normal 7,500 | 16.0 % | 19.0 % | **128 / 246 / 58 = 29.6 %** | 9.0 % |
@@ -870,3 +872,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.41 (2026-11-29): Phase 4a milestone 1 started (owner: next phase): layout 3 entity list (E = 128), Bernoulli unit selection, target pointer, `sel_*` verbs; teacher re-expressed with identical play.
 - v1.42 (2026-11-29): layout-3 teacher identical to layout 2 in all four settings incl. Easy 10,500; stage 1 paired reference 87.5 % (layout-2 worktree); milestone 1 gate ≥ 84.5 %.
 - v1.43 (2026-11-29): teacher v2 (MCV unstuck, harvester replacement, base defence, shroud exploration) from per-house loss diagnosis; paired results 88→98 % Easy 10,500, 33→62 % Normal 10,500, 17→20 % Normal 5,000, 6→12 % Hard.
+- v1.44 (2026-11-29): milestone 1 passes (entity BC 86.8 % vs stage 1 87.5 %, paired); own units capped at 96 of the 128 entity slots.
