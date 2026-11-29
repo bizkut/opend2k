@@ -882,9 +882,12 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
   - Checkpoints from layout 4 load with zero weights for the new plane channels (`patch.weight` adapted).
 - **Checks:**
   - Teacher unchanged (Normal 10,500 301 / 51 / 80; Easy 10,500 427 / 0 / 5); ctest 4/4; `rl_env_test` passes.
-  - Over 3,000 steps × 72 Normal 10,500 games, 2,680 of 2,723 offensive attack orders go to a cell marked by one of the planes (98.4 %).
-  - The rest are rally- and field-group orders whose cause is not pinned down. Likely float rounding at the radius boundaries: the teacher works from rescaled entity positions, the env from tiles.
-- **Run `v3e`:** `curriculum.py --prefix v3e --init runs/v3c_easy10500/model_700.pt`; stage 1 gate ≥ 95.8 % held-out.
+  - First check: 2,680 of 2,723 offensive attack orders went to a marked cell. The 43 others had two causes (first guessed as float rounding; that guess was wrong):
+    - **27 (rally group, 1 cell off):** a bug in the planes. The mirror-point target is fractional (e.g. 35.69, 34.81); the env truncated it to a tile while the teacher's cell lookup rounds it.
+    - **16 (no base left):** the teacher still attacks, aiming from the map centre, but the env only drew the planes when a base existed.
+  - Fixed: the tile is rounded, and the planes (and the field centroid) are also computed without a base in a skirmish. The tank battle still has none; the layout-4 entity features stay base-only.
+  - After the fix: **2,723 / 2,723** (Normal 10,500), **1,070 / 1,070** (Normal 5,000), **579 / 579** (Hard 10,500). Teacher unchanged (301 / 51 / 80); ctest 4/4.
+- **Run `v3e`:** `curriculum.py --prefix v3e --init runs/v3c_easy10500/model_700.pt`; stage 1 gate ≥ 95.8 % held-out. The first launch trained a few minutes on the buggy planes; it was deleted and relaunched on the fixed build.
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -1025,3 +1028,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.55 (2026-11-29): scripted focus fire in full games makes the teacher worse (Normal 10,500 65 → 25 / 61 %; Hard 13 → 2 / 11 %); the battle gain does not transfer through a hand-written rule.
 - v1.56 (2026-11-29): status rewritten ("Where we are", roadmap with gates); phases 3 and 4a updated; teacher-v1 curriculum summarised as superseded.
 - v1.57 (2026-11-29): v3d stalled (87-89 %); fix 3: layout 5 adds the teacher's attack-target planes (shared `attackTarget()`); curriculum v3e started.
+- v1.58 (2026-11-29): target-plane mismatches were a truncation bug (27) and missing planes without a base (16), not rounding at radii; fixed, now 100 % match in three settings; v3e relaunched.

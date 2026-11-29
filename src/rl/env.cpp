@@ -727,14 +727,20 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
             f[entity::kSelected] = ref.side == kAgent && std::find(selected_.begin(), selected_.end(), ref.index) != selected_.end();
             f[entity::kCanDeploy] = ref.side == kAgent && t.specialBehavior == behaviour::kMcv && w.canDeployMcv(kAgent, ref.index);
             const double ux = u.tileX(), uy = u.tileY();
-            if (ref.side == kAgent && hasBase) {  // no base (tank battle, before the MCV deploys): all 0
+            // The teacher's geometry also applies without a base in a skirmish (it then uses the
+            // map centre, as bx/by default to); the tank battle has neither, so it stays 0.
+            const bool geometry = hasBase || cfg_.scenario == 0;
+            if (ref.side == kAgent && geometry) {
                 const double dr = std::hypot(ux - rx, uy - ry);
                 const bool idle = u.state != UnitState::Moving && !f[entity::kAttacking];
-                f[entity::kRallyDist] = static_cast<float>(std::min(dr, double(Sz)) / Sz);
-                f[entity::kAtRally] = idle && squadUnit(u, true) && dr <= rally::kRadius;
-                f[entity::kNearBase] = std::hypot(ux - bx, uy - by) <= rally::kBaseRadius;
-                rallyIdle += f[entity::kAtRally] > 0;
-                if (idle && squadUnit(u, true) && dr > rally::kRadius && !f[entity::kNearBase])
+                const bool nearBase = std::hypot(ux - bx, uy - by) <= rally::kBaseRadius;
+                if (hasBase) {  // features (layout 4): only with a base
+                    f[entity::kRallyDist] = static_cast<float>(std::min(dr, double(Sz)) / Sz);
+                    f[entity::kAtRally] = idle && squadUnit(u, true) && dr <= rally::kRadius;
+                    f[entity::kNearBase] = nearBase;
+                    rallyIdle += f[entity::kAtRally] > 0;
+                }
+                if (idle && squadUnit(u, true) && dr > rally::kRadius && !nearBase)
                     fieldX += ux, fieldY += uy, ++field;
             } else if (ref.side != kAgent && hasBase && t.primaryWeapon >= 0 && t.specialBehavior != behaviour::kSandworm &&
                        (ux - bx) * (ux - bx) + (uy - by) * (uy - by) < rally::kDefendRadius * rally::kDefendRadius) {
@@ -779,14 +785,18 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
         for (int y = r.y0; y < r.y1; ++y)
             for (int x = r.x0; x < r.x1; ++x) P(kPlaneOrderRecency, x, y) = v;
     }
-    // The teacher's attack targets (plan §12.13), from the planes written above.
-    if (hasBase) {
+    // The teacher's attack targets (plan §12.13), from the planes written above. The tile is the
+    // rounded target, as the teacher's cell lookup rounds it (the mirror point is fractional).
+    if (hasBase || cfg_.scenario == 0) {
+        auto mark = [&](int p, double tx, double ty) {
+            P(p, std::clamp(int(tx + 0.5), 0, W - 1), std::clamp(int(ty + 0.5), 0, H - 1)) = 255;
+        };
         double tx, ty;
         attackTarget(planes, Sz, W, H, mxr, myr, rx, ry, tx, ty);
-        P(kPlaneRallyTarget, int(tx), int(ty)) = 255;
+        mark(kPlaneRallyTarget, tx, ty);
         if (field > 0) {
             attackTarget(planes, Sz, W, H, mxr, myr, fieldX / field, fieldY / field, tx, ty);
-            P(kPlaneFieldTarget, int(tx), int(ty)) = 255;
+            mark(kPlaneFieldTarget, tx, ty);
         }
     }
 
