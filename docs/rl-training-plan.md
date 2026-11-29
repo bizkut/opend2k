@@ -888,7 +888,7 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
   - Fixed: the tile is rounded, and the planes (and the field centroid) are also computed without a base in a skirmish. The tank battle still has none; the layout-4 entity features stay base-only.
   - After the fix: **2,723 / 2,723** (Normal 10,500), **1,070 / 1,070** (Normal 5,000), **579 / 579** (Hard 10,500). Teacher unchanged (301 / 51 / 80); ctest 4/4.
 - **Run `v3e`:** `curriculum.py --prefix v3e --init runs/v3c_easy10500/model_700.pt`; stage 1 gate ≥ 95.8 % held-out. The first launch trained a few minutes on the buggy planes; it was deleted and relaunched on the fixed build.
-  - Selection results, checkpoints 100-600: 89.8 / 80.6 / 91.4 / 86.3 / **93.3** / 86.8 %. Losses fell to 5-9 per 432; the gap is time-limit games.
+  - Selection results, checkpoints 100-700: 89.8 / 80.6 / 91.4 / 86.3 / **93.3** / 86.8 / 88.4 %. `model_500` held-out: **403 / 7 / 22 = 93.3 %**, the best stage 1 result so far, but below the 95.8 % gate. Losses fell to 5-9 per 432; the gap is time-limit games.
 
 ### 12.14 Why copying stalls: compounding error; DAgger (v1.59)
 Owner: "diagnose a few of the time-limit games first", then "implement DAgger and re-run stage 1".
@@ -904,6 +904,7 @@ Owner: "diagnose a few of the time-limit games first", then "implement DAgger an
   - Each game is played either by the teacher or by the model's own sampled actions, chosen with probability p when the game starts. A whole game, because per-step mixing would let the teacher undo the mistake on the next step.
   - The labels are always the teacher's action on the visited state.
   - Default 0 (unchanged behaviour).
+- **Run `v3f`:** `curriculum.py --prefix v3f --dagger 0.5 --init runs/v3e_easy10500/model_500.pt`. Half the games are driven by the model; stage 1 gate ≥ 95.8 % held-out.
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -1046,3 +1047,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.57 (2026-11-29): v3d stalled (87-89 %); fix 3: layout 5 adds the teacher's attack-target planes (shared `attackTarget()`); curriculum v3e started.
 - v1.58 (2026-11-29): target-plane mismatches were a truncation bug (27) and missing planes without a base (16), not rounding at radii; fixed, now 100 % match in three settings; v3e relaunched.
 - v1.59 (2026-11-29): copying stalls from compounding error (the model fails to launch gathered armies; at teacher-launch states it attacks 6 % of the time); DAgger added (`--dagger`, whole games driven by the model).
+- v1.60 (2026-11-29): v3e stage 1 held-out 93.3 % (best yet, gate 95.8 %); DAgger run v3f started from it.
