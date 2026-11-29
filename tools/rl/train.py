@@ -98,8 +98,11 @@ def parse():
     ap.add_argument("--init", default="", help="checkpoint whose weights start this run")
     ap.add_argument("--bc-steps", type=float, default=0, help="agent steps of behaviour cloning first")
     ap.add_argument("--dagger", type=float, default=0.0,
-                    help="behaviour cloning: share of env steps driven by the model's own action (labels stay the teacher's)")
-    return ap.parse_args()
+                    help="behaviour cloning: probability that a game is played by the model's own actions (labels stay the teacher's)")
+    a = ap.parse_args()
+    if not 0.0 <= a.dagger <= 1.0:
+        ap.error("--dagger must be in [0, 1]")
+    return a
 
 
 def main():
