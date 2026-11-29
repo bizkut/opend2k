@@ -13,6 +13,7 @@ continues a run; --init PATH only loads the weights (e.g. a BC model into a new 
 from __future__ import annotations
 
 import argparse
+import os
 import csv
 import time
 from collections import deque
@@ -27,6 +28,7 @@ from d2k_rl.model import Policy
 from d2k_rl.stamps import check as check_stamps
 
 RUNS = Path(__file__).resolve().parent / "runs"
+PROFILE = bool(os.environ.get("D2K_PROFILE"))  # per-update rollout / update wall times
 
 
 def imitation_nll(head_logp: torch.Tensor, head_used: torch.Tensor, verbs: torch.Tensor | None = None,
@@ -198,6 +200,10 @@ def main():
                                inf[INFO.index("ticks")], inf[INFO.index("invalid_actions")]))
                 total_eps += 1
         done_steps += N * T
+        if PROFILE:
+            if dev.type == "mps":
+                torch.mps.synchronize()
+            t_roll = time.perf_counter() - t0
 
         # GAE. Every episode end cuts the trace; truncated ones already carry gamma * V(final
         # observation) in their last reward (above).
@@ -254,6 +260,10 @@ def main():
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), a.max_grad_norm)
                 opt.step()
+        if PROFILE:
+            if dev.type == "mps":
+                torch.mps.synchronize()
+            print(f"profile: rollout {t_roll:.1f} s, update {time.perf_counter() - t0 - t_roll:.1f} s", flush=True)
         update += 1
 
         sps = N * T / (time.perf_counter() - t0)
