@@ -115,6 +115,9 @@ struct EnvConfig {
     float buildingKillBonus = 0.0f;  // per credit of opponent building value destroyed (not annealed)
     float timePenalty = 0.0f;        // per decision (not annealed); 1e-4 ≈ -0.75 over a 60k-tick game
     std::uint32_t seed = 1;          // episode seed = seed + env + numEnvs * episode
+    int scenario = 0;                // 0 skirmish, 1 symmetric tank battle
+    int battleUnits = 10;
+    int opponent = 0;                // 0 attack-move, 1 focus fire
 };
 
 // Caller-owned output buffers for N environments (row-major, contiguous).
@@ -172,6 +175,9 @@ private:
     void trackBuildings();
     double buildingValueLost(int side);
     bool squadUnit(const game::Unit& u, bool armedOnly) const;
+    void setupBattle(std::uint32_t seed);
+    void battleOpponent();
+    int battleHealth(int side) const;
 
     const SimRules& rules_;
     const SimMap& map_;
@@ -189,6 +195,9 @@ private:
     double return_ = 0, valueKilled_ = 0, valueLost_ = 0;
     int length_ = 0, invalid_ = 0;  // length_ = decisions taken this episode
     int house_ = 0;  // the agent's house this episode
+    int battleStartHealth_ = 0;
+    int battleOpponentTarget_ = -1;
+    std::array<int, 2> battlePreviousHealth_{};
 };
 
 // N environments stepped on a thread pool. Episodes auto-reset: on the step an episode ends the

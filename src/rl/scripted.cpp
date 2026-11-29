@@ -10,7 +10,8 @@ namespace d2k::rl {
 
 ScriptedPolicy::ScriptedPolicy(const VecEnv& env)
     : T_(env.rules().templates.bin), envs_(env.numEnvs()), grid_(env.config().grid), cells_(env.cells()),
-      obsSize_(env.config().obsSize), mapW_(env.map().map.width), mapH_(env.map().map.height), maskSize_(env.maskSize()) {}
+      obsSize_(env.config().obsSize), mapW_(env.map().map.width), mapH_(env.map().map.height), maskSize_(env.maskSize()),
+      scenario_(env.config().scenario), microTargets_(static_cast<std::size_t>(env.numEnvs()), -1) {}
 
 void ScriptedPolicy::act(const Buffers& obs, std::int32_t* actions) {
     for (int e = 0; e < envs_; ++e) actOne(obs, e, actions + static_cast<std::size_t>(e) * kActionHeads);
@@ -29,6 +30,56 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     auto dst = [&](int verb) { return src(verb) + C; };
 
     std::fill(a, a + kActionHeads, 0);
+
+    if (scenario_ == 1) {
+        const auto* emask = obs.entityMask + static_cast<std::size_t>(e) * kMaxEntities;
+        float ox = 0, oy = 0, ex = 0, ey = 0;
+        int own = 0, enemies = 0;
+        for (int j = 0; j < kMaxEntities; ++j) if (emask[j]) {
+            const float* f = entities + j * kEntityFeatures;
+            if (f[entity::kOwn]) { ox += f[entity::kX]; oy += f[entity::kY]; ++own; }
+            else { ex += f[entity::kX]; ey += f[entity::kY]; ++enemies; }
+        }
+        if (!own || !enemies) return;
+        ox /= own; oy /= own; ex /= enemies; ey /= enemies;
+        const int verb = micro_ == 1 ? kSelAttack : kSelAttackMove;
+        if (!vm[verb]) return;
+        const auto* targets = dst(verb) + C;
+        const auto* select = targets + kMaxEntities;
+        if (micro_ == 1) {
+            int target = -1;
+            float hp = 2.0f, dist = 1e9f;
+            for (int j = 0; j < kMaxEntities; ++j) if (targets[j]) {
+                const float* f = entities + j * kEntityFeatures;
+                const float dx = f[entity::kX] - ox, dy = f[entity::kY] - oy, d = dx * dx + dy * dy;
+                if (f[entity::kHealth] < hp || (f[entity::kHealth] == hp && d < dist)) {
+                    target = j; hp = f[entity::kHealth]; dist = d;
+                }
+            }
+            if (target < 0) return;
+            bool idle = false;
+            for (int j = 0; j < kMaxEntities; ++j) if (select[j]) {
+                const float* f = entities + j * kEntityFeatures;
+                idle |= !f[entity::kMoving] && !f[entity::kAttacking];
+            }
+            if (microTargets_[e] == target && !idle) return;
+            microTargets_[e] = target;
+            a[5] = target;
+            for (int j = 0; j < kMaxEntities; ++j) a[6 + j] = select[j] != 0;
+        } else {
+            bool any = false;
+            for (int j = 0; j < kMaxEntities; ++j) if (select[j]) {
+                const float* f = entities + j * kEntityFeatures;
+                if (!f[entity::kMoving] && !f[entity::kAttacking]) a[6 + j] = 1, any = true;
+            }
+            if (!any) return;
+            const int x = std::clamp(int(ex * S) * G / mapW_, 0, G - 1);
+            const int y = std::clamp(int(ey * S) * G / mapH_, 0, G - 1);
+            a[4] = y * G + x;
+        }
+        a[0] = verb;
+        return;
+    }
 
     auto cellCentre = [&](int c, double& x, double& y) {
         x = ((c % G) + 0.5) * mapW_ / G;

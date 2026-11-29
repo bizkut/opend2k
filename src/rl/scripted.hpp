@@ -23,12 +23,15 @@ public:
     explicit ScriptedPolicy(const VecEnv& env);
     // actions: int32 [N][kActionHeads] for the observation in `obs` (planes, scalars, masks).
     void act(const Buffers& obs, std::int32_t* actions);
+    void setMicro(int mode) { micro_ = mode; }
 
 private:
     void actOne(const Buffers& obs, int e, std::int32_t* a);
 
     const formats::TemplatesBin& T_;
     int envs_, grid_, cells_, obsSize_, mapW_, mapH_, maskSize_;
+    int scenario_, micro_ = 0;
+    std::vector<int> microTargets_;
 };
 
 }  // namespace d2k::rl

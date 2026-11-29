@@ -38,7 +38,8 @@ def main():
     envs = min(a.envs, a.episodes)
     env = VecEnv(map=t["map"], num_envs=envs, difficulty=difficulty, credits=credits, house=house,
                  obs_size=t["obs_size"], grid=t["grid"], ticks_per_step=t["ticks_per_step"], max_ticks=t["max_ticks"],
-                 seed=a.seed, shaping=0.0)
+                 seed=a.seed, shaping=0.0, scenario=t.get("scenario", 0), battle_units=t.get("battle_units", 10),
+                 opponent=t.get("opponent", 0))
     check_stamps(ck, env.stamps, a.checkpoint)
     model = Policy(env.spec, recurrent=t.get("recurrent", False)).to(a.device)
     model.load_compatible(ck["model"])  # earlier model versions evaluate unchanged

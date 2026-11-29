@@ -98,6 +98,8 @@ struct Args {
     int scripted = 0, baseline = 0, difficulty = 0, house = 0, envs = 24;
     std::uint32_t seed = 1;
     std::uint32_t credits = 5000;
+    int scenario = 0, units = 10, opponent = 0, micro = 0;
+    std::uint32_t maxTicks = 60000;
 };
 
 d2k_vec* create(const Args& a, int envs, int threads, const d2k_cfg& cfg) {
@@ -125,6 +127,9 @@ RunResult runRandom(const Args& args, int envs, int threads, int steps) {
     d2k_cfg_default(&cfg);
     cfg.max_ticks = 2400;  // short episodes so info (invalid-action counts) is reported
     cfg.difficulty = args.difficulty;
+    cfg.scenario = args.scenario;
+    cfg.battle_units = args.units;
+    cfg.opponent = args.opponent;
     d2k_vec* v = create(args, envs, threads, cfg);
     Batch b(v);
     std::vector<std::mt19937> rngs;
@@ -157,6 +162,10 @@ double throughput(const Args& args, int envs, int threads, int steps) {
     d2k_cfg cfg;
     d2k_cfg_default(&cfg);
     cfg.difficulty = args.difficulty;
+    cfg.scenario = args.scenario;
+    cfg.battle_units = args.units;
+    cfg.opponent = args.opponent;
+    cfg.max_ticks = args.maxTicks;
     d2k_vec* v = create(args, envs, threads, cfg);
     Batch b(v);
     std::vector<std::mt19937> rngs;
@@ -180,10 +189,15 @@ int winRate(const Args& args, int episodes, bool builtin) {
     cfg.house = args.house;
     cfg.builtin_agent = builtin;
     cfg.seed = args.seed;
+    cfg.scenario = args.scenario;
+    cfg.battle_units = args.units;
+    cfg.opponent = args.opponent;
+    cfg.max_ticks = args.maxTicks;
     const int envs = std::min(episodes, args.envs);
     d2k_vec* v = create(args, envs, 0, cfg);
     Batch b(v);
     d2k_scripted* policy = d2k_scripted_create(v);
+    d2k_scripted_set_micro(policy, args.micro);
     d2k_vec_reset(v, &b.buf);
     // Every env slot plays the same number of episodes, all of which count (the first N episodes
     // to finish would over-represent short games, i.e. mostly wins).
@@ -240,6 +254,15 @@ int main(int argc, char** argv) {
         else if (k == "--house") args.house = std::atoi(v);
         else if (k == "--seed") args.seed = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10));
         else if (k == "--envs") args.envs = std::atoi(v);
+        else if (k == "--scenario") args.scenario = std::atoi(v);
+        else if (k == "--units") args.units = std::atoi(v);
+        else if (k == "--opponent") args.opponent = std::atoi(v);
+        else if (k == "--max-ticks") args.maxTicks = static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10));
+        else if (k == "--micro") {
+            if (std::strcmp(v, "attackmove") == 0) args.micro = 0;
+            else if (std::strcmp(v, "focus") == 0) args.micro = 1;
+            else { std::fprintf(stderr, "invalid --micro: %s\n", v); return 1; }
+        }
     }
     if (args.data.empty() || formats::findFileNoCase(args.data + "/bin", "Templates.bin").empty()) {
         std::printf("(game data not found: rl_env_test skipped)\n");
@@ -274,6 +297,22 @@ int main(int argc, char** argv) {
     } else {
         std::printf("final observations: every truncated episode's last observation kept\n");
     }
+    Args battle = args;
+    battle.scenario = 1;
+    battle.maxTicks = 3000;
+    const RunResult battleOne = runRandom(battle, 12, 1, 600);
+    const RunResult battleMany = runRandom(battle, 12, 12, 600);
+    if (battleOne.hashes != battleMany.hashes || battleOne.rewardSum != battleMany.rewardSum ||
+        battleOne.episodes == 0 || battleOne.invalid != 0 || battleOne.badFinal != 0) {
+        std::printf("FAIL tank battle determinism or masks: %d episodes, %.0f rejected, %d bad final\n",
+                    battleOne.episodes, battleOne.invalid, battleOne.badFinal);
+        ++failures;
+    } else {
+        std::printf("tank battle: deterministic on 1 and 12 threads, no rejected actions (%d episodes)\n",
+                    battleOne.episodes);
+    }
+    std::printf("tank battle throughput (random policy, 64 envs, 12 threads): %.0f steps/s\n",
+                throughput(battle, 64, 12, 300));
     std::printf("throughput (random policy, 64 envs, 12 threads): %.0f steps/s\n", throughput(args, 64, 12, 1500));
     if (failures) return 1;
     std::printf("all rl env tests passed\n");

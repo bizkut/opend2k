@@ -29,6 +29,9 @@ typedef struct d2k_cfg {
     uint32_t seed;            /* episode seed = seed + env + num_envs * episode */
     float building_kill_bonus; /* per credit of opponent building value destroyed, not annealed (0) */
     float time_penalty;        /* per decision, not annealed (0) */
+    int32_t scenario;         /* 0 skirmish, 1 tank battle */
+    int32_t battle_units;     /* tanks per side (10) */
+    int32_t opponent;         /* tank battle: 0 attack-move, 1 focus fire */
 } d2k_cfg;
 
 typedef struct d2k_spec {
@@ -88,6 +91,8 @@ uint64_t d2k_vec_state_hash(const d2k_vec* vec, int32_t env);
  * `obs` (planes, scalars, masks of the same vec). Baseline and behaviour-cloning expert. */
 typedef struct d2k_scripted d2k_scripted;
 d2k_scripted* d2k_scripted_create(const d2k_vec* vec);
+/* Tank battle policy: 0 attack-move (default), 1 focus fire. */
+void d2k_scripted_set_micro(d2k_scripted* policy, int32_t mode);
 void d2k_scripted_act(d2k_scripted* policy, const d2k_buffers* obs, int32_t* actions);
 void d2k_scripted_free(d2k_scripted* policy);
 

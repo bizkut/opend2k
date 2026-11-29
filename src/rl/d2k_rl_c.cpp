@@ -54,6 +54,9 @@ void d2k_cfg_default(d2k_cfg* cfg) {
     cfg->building_kill_bonus = d.buildingKillBonus;
     cfg->time_penalty = d.timePenalty;
     cfg->seed = d.seed;
+    cfg->scenario = d.scenario;
+    cfg->battle_units = d.battleUnits;
+    cfg->opponent = d.opponent;
 }
 
 const char* d2k_last_error(void) { return lastError.c_str(); }
@@ -81,6 +84,9 @@ d2k_vec* d2k_vec_create(const char* dataDir, const char* map, int32_t numEnvs, i
         cfg.buildingKillBonus = c->building_kill_bonus;
         cfg.timePenalty = c->time_penalty;
         cfg.seed = c->seed;
+        cfg.scenario = c->scenario;
+        cfg.battleUnits = c->battle_units;
+        cfg.opponent = c->opponent;
         if (numThreads <= 0) numThreads = static_cast<int32_t>(std::max(1u, std::thread::hardware_concurrency()));
         auto v = std::make_unique<d2k_vec>();
         v->env = std::make_unique<VecEnv>(dataDir, map, numEnvs, numThreads, cfg);
@@ -139,6 +145,7 @@ void d2k_vec_set_shaping(d2k_vec* vec, float shaping) { vec->env->setShaping(sha
 uint64_t d2k_vec_state_hash(const d2k_vec* vec, int32_t env) { return vec->env->stateHash(env); }
 
 d2k_scripted* d2k_scripted_create(const d2k_vec* vec) { return new d2k_scripted{ScriptedPolicy(*vec->env)}; }
+void d2k_scripted_set_micro(d2k_scripted* p, int32_t mode) { p->policy.setMicro(mode); }
 
 void d2k_scripted_act(d2k_scripted* p, const d2k_buffers* obs, int32_t* actions) {
     p->policy.act(buffersOf(obs), actions);

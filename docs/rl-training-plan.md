@@ -786,6 +786,26 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
   - Per-order agreement (`imitation.py`): every other order type was copied 98-100 % of the time. But the teacher's **move to the rally point** (4.0 % of decisions) matched only **4 %** at checkpoint 200 and 66 % at ~4.5M steps. **Attack together** (1.8 %) matched 25 % and then 40 %. Noop and repair are 90 % of decisions and dominate the loss, so the army stayed home.
 - **Fix 1 (owner's choice):** `train.py --verb-balance 0.5` weights each decision by (batch share of the teacher's order type)^-0.5, normalised to mean 1, in the head-balanced imitation loss. The curriculum driver passes it by default. The v3 run was stopped at 5.8M steps; curriculum **v3b** restarts stage 1 from `m1_easy10500/model_600`.
 - If v3b stage 1 still misses the gate: fix 2, observation inputs for the teacher's counts (distance to the rally point per entity; idle armed units at the rally point).
+
+### 12.11 Milestone 2: tank battle micro scenario (v1.48)
+Owner: "start milestone 2". Purpose: train per-unit skills the teacher never shows (it never uses `sel_attack`, so the target head has no training signal; it selects only whole groups).
+- **Scenario** (`d2k_cfg.scenario = 1`, appended config fields `scenario`, `battle_units` = 10, `opponent`; default 0 = skirmish, bit-identical):
+  - The skirmish world for the episode seed is cleared through public `World` API (all buildings and units destroyed), the built-in AI is off for both sides and the map is revealed.
+  - 10 Atreides combat tanks per side spawn in mirrored clusters on rock, with the location varying with the seed.
+  - Side 1 is scripted in the env: opponent 0 attack-moves its idle units to the agent's centroid; opponent 1 focus-fires the agent's weakest tank.
+  - Episodes end on elimination or at `max_ticks`. Reward: ±1 outcome plus shaping × (enemy HP destroyed − own HP lost) / starting HP. Same layout-3 observation and actions.
+  - Scripted micro baselines through the teacher (`rl_env_test --scenario 1 --micro attackmove|focus --opponent 0|1`).
+- **Micro check (§12.6), 432 games each, seed 930000001:**
+
+  | Agent \ opponent | attack-move | focus fire |
+  |---|---|---|
+  | attack-move | 240 / 192 = 55.6 % | 102 / 330 = 23.6 % |
+  | focus fire | **326 / 106 = 75.5 %** | 188 / 244 = 43.5 % |
+
+  - Focus fire beats attack-move by ~20 points from either side, so targeting is worth learning.
+  - The mirror match-ups are not exactly 50 % (55.6 % and 43.5 %): the sides are not perfectly symmetric (order processing or placement). Compare policies against the same opponent, not against 50 %.
+- Checks: full games unchanged (teacher v3 Normal 10,500 301 / 51 / 80, Easy 10,500 427 / 0 / 5); ctest 4/4; battle deterministic on 1 vs 12 threads with 0 rejected random actions; ~100k random steps/s.
+- **Next (step 2):** PPO in the battle scenario from the entity BC model against opponent 0. Target: beat scripted focus fire's 75.5 %.
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -916,3 +936,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.45 (2026-11-29): teacher v3 (gather at a rally point, attack in waves of 12); upgrades and unit-mix rules rejected; held-out validation (seed 940000001): Normal 10,500 32.9→65.3 %, Normal 5,000 14.1→23.8 %, Hard 3.9→13.2 %.
 - v1.46 (2026-11-29): `tools/rl/curriculum.py` driver; curriculum v3 (teacher v3, entity interface) started.
 - v1.47 (2026-11-29): v3 stage 1 stalled at ~57 % (rare gather/attack orders copied 4-40 %); `--verb-balance 0.5` (sqrt inverse order-type frequency) in the imitation loss; curriculum v3b started.
+- v1.48 (2026-11-29): milestone 2 step 1: tank-battle scenario (10 v 10 combat tanks, scripted opponents); focus fire 75.5 % vs attack-move 55.6 % against an attack-move opponent.

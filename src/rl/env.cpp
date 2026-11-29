@@ -68,6 +68,10 @@ Env::Env(const SimRules& rules, const SimMap& map, const EnvConfig& cfg) : rules
                                  "x" + std::to_string(h));
     if (cfg_.grid < 1 || cfg_.grid > std::min(w, h)) throw std::runtime_error("grid must be 1..min(map width, height)");
     if (cfg_.ticksPerStep < 1) throw std::runtime_error("ticksPerStep must be >= 1");
+    if (cfg_.scenario < 0 || cfg_.scenario > 1 || cfg_.opponent < 0 || cfg_.opponent > 1)
+        throw std::runtime_error("invalid scenario or opponent");
+    if (cfg_.scenario == 1 && (cfg_.battleUnits < 1 || cfg_.battleUnits > 32))
+        throw std::runtime_error("battleUnits must be 1..32");
     mask_.assign(static_cast<std::size_t>(maskSize()), 0);
     placeTile_.assign(static_cast<std::size_t>(cells()), -1);
     lastOrder_.assign(static_cast<std::size_t>(cells()), -kOrderRecencyMax);
@@ -100,7 +104,8 @@ void Env::reset(std::uint32_t seed) {
     setup.difficulty = cfg_.difficulty;
     setup.seed = seed;
     world_ = std::make_unique<World>(map_.map, map_.mission, map_.tileAtr, rules_.tileData, rules_.rules(), setup);
-    if (cfg_.builtinAgent) world_->setAiEnabled(kAgent, true);
+    if (cfg_.scenario == 1) setupBattle(seed);
+    else if (cfg_.builtinAgent) world_->setAiEnabled(kAgent, true);
     for (int s = 0; s < kMaxSides; ++s) lostPerType_[s] = world_->sides()[s].unitsLostPerType;
     spiceHarvested_ = world_->sides()[kAgent].spiceHarvested;
     for (auto& t : tracked_) t.clear();
@@ -109,6 +114,110 @@ void Env::reset(std::uint32_t seed) {
     length_ = invalid_ = 0;
     std::fill(lastOrder_.begin(), lastOrder_.end(), -kOrderRecencyMax);
     selected_.clear();
+}
+
+// Both sides use the Atreides combat tank template, irrespective of house: equal HP and weapons.
+// Candidate formations are mirrored around a centre and selected from the seed without consuming
+// the simulation RNG. The paired tiles are driveable, unoccupied rock, 16 tiles apart.
+void Env::setupBattle(std::uint32_t seed) {
+    World& w = *world_;
+    for (int s = 0; s < kMaxSides; ++s) {
+        w.setAiEnabled(s, false);
+        Side& side = w.sides()[s];
+        for (int i = side.firstUnit; i != -1; i = side.nextObject(i))
+            if (side.units[i].state != UnitState::Dead) w.destroyUnit(side.units[i]);
+        for (int i = side.firstBuilding; i != -1; i = side.nextObject(i))
+            if (side.buildings[i].alive) w.destroyBuilding(side.buildings[i], true);
+    }
+    const auto& T = rules_.templates.bin;
+    int tank = -1;
+    for (int i = 0; i < T.unitCount; ++i)
+        if (std::strcmp(T.unitNames[i], "ATREIDES COMBAT TANK") == 0) { tank = i; break; }
+    if (tank < 0) throw std::runtime_error("Atreides combat tank template not found");
+    std::vector<std::pair<int, int>> candidates;
+    const int rows = (cfg_.battleUnits + 3) / 4;
+    for (int y = 1; y + rows < w.height() - 1; ++y)
+        for (int x = 1; x + 19 < w.width() - 1; ++x) {
+            bool ok = true;
+            for (int n = 0; n < cfg_.battleUnits && ok; ++n) {
+                const int dx = n % 4, dy = n / 4;
+                for (int xx : {x + dx, x + 19 - dx}) {
+                    const auto flags = w.cell(xx, y + dy).flags;
+                    if (!(flags & cell_flags::kDriveOn) || (flags & (cell_flags::kSand | cell_flags::kOccupied)))
+                        ok = false;
+                }
+            }
+            if (ok) candidates.emplace_back(x, y);
+        }
+    if (candidates.empty()) throw std::runtime_error("no suitable tank battle formation on map");
+    const auto [x, y] = candidates[(seed * 2654435761u) % candidates.size()];
+    const bool swapped = (seed & 1u) != 0;
+    for (int n = 0; n < cfg_.battleUnits; ++n) {
+        const int dx = n % 4, dy = n / 4;
+        const int left = x + dx, right = x + 19 - dx;
+        const int ax = swapped ? right : left, bx = swapped ? left : right;
+        if (w.addUnit(0, tank, ax, y + dy, ax, y + dy) < 0 ||
+            w.addUnit(1, tank, bx, y + dy, bx, y + dy) < 0)
+            throw std::runtime_error("failed to spawn tank battle");
+    }
+    w.revealMap();
+    battleStartHealth_ = battleHealth(0);
+    battlePreviousHealth_ = {battleStartHealth_, battleHealth(1)};
+    battleOpponentTarget_ = -1;
+}
+
+int Env::battleHealth(int side) const {
+    int hp = 0;
+    const Side& s = world_->sides()[side];
+    for (int i = s.firstUnit; i != -1; i = s.nextObject(i))
+        if (!inactive(s.units[i])) hp += std::max(0, s.units[i].health);
+    return hp;
+}
+
+void Env::battleOpponent() {
+    World& w = *world_;
+    const Side& enemy = w.sides()[0];
+    const Side& own = w.sides()[1];
+    int count = 0, x = 0, y = 0, target = -1, health = std::numeric_limits<int>::max();
+    int ownCount = 0, ownX = 0, ownY = 0;
+    for (int i = own.firstUnit; i != -1; i = own.nextObject(i)) {
+        const Unit& u = own.units[i];
+        if (!inactive(u)) { ownX += u.tileX(); ownY += u.tileY(); ++ownCount; }
+    }
+    if (!ownCount) return;
+    int bestDistance = std::numeric_limits<int>::max();
+    for (int i = enemy.firstUnit; i != -1; i = enemy.nextObject(i)) {
+        const Unit& u = enemy.units[i];
+        if (inactive(u)) continue;
+        x += u.tileX(); y += u.tileY(); ++count;
+        const int dx = u.tileX() * ownCount - ownX, dy = u.tileY() * ownCount - ownY;
+        const int distance = dx * dx + dy * dy;
+        if (u.health < health || (u.health == health && distance < bestDistance)) {
+            health = u.health; bestDistance = distance; target = i;
+        }
+    }
+    if (!count) return;
+    // Match the agent's grid-cell destination semantics, including the nearest driveable tile.
+    const CellRange r = range(cellOf(x / count, y / count));
+    const int cx = (r.x0 + r.x1 - 1) / 2, cy = (r.y0 + r.y1 - 1) / 2;
+    int tx = cx, ty = cy, best = std::numeric_limits<int>::max();
+    for (int yy = r.y0; yy < r.y1; ++yy)
+        for (int xx = r.x0; xx < r.x1; ++xx) {
+            const int d = (xx - cx) * (xx - cx) + (yy - cy) * (yy - cy);
+            if ((w.cell(xx, yy).flags & cell_flags::kDriveOn) && d < best) best = d, tx = xx, ty = yy;
+        }
+    const bool changed = target != battleOpponentTarget_;
+    battleOpponentTarget_ = target;
+    for (int i = own.firstUnit; i != -1; i = own.nextObject(i)) {
+        const Unit& u = own.units[i];
+        if (inactive(u)) continue;
+        if (cfg_.opponent == 1) {
+            if (changed || u.state == UnitState::Idle || u.state == UnitState::Guarding || u.state == UnitState::None)
+                w.orderAttackUnit(1, i, 0, target);
+        } else if (u.state == UnitState::Idle || u.state == UnitState::Guarding || u.state == UnitState::None) {
+            w.orderAttackMove(1, i, tx, ty);
+        }
+    }
 }
 
 bool Env::squadUnit(const Unit& u, bool armedOnly) const {
@@ -310,6 +419,39 @@ bool Env::apply(const std::int32_t* a) {
 
 bool Env::step(const std::int32_t* action, float& reward, bool& terminated, bool& truncated, float* info) {
     World& w = *world_;
+    if (cfg_.scenario == 1) {
+        if (!apply(action)) ++invalid_;
+        battleOpponent();
+        for (int k = 0; k < cfg_.ticksPerStep && w.gameTicks() < cfg_.maxTicks; ++k) {
+            if (battleHealth(0) == 0 || battleHealth(1) == 0) break;
+            w.tick();
+            w.clearMessages();
+        }
+        ++length_;
+        const int own = battleHealth(0), enemy = battleHealth(1);
+        const int lost = battlePreviousHealth_[0] - own, killed = battlePreviousHealth_[1] - enemy;
+        battlePreviousHealth_ = {own, enemy};
+        valueKilled_ += killed;
+        valueLost_ += lost;
+        terminated = own == 0 || enemy == 0;
+        truncated = !terminated && w.gameTicks() >= cfg_.maxTicks;
+        const float outcome = terminated ? (own == 0 ? -1.0f : 1.0f) : 0.0f;
+        reward = outcome + cfg_.shaping * (killed - lost) / static_cast<float>(battleStartHealth_);
+        return_ += reward;
+        if (terminated || truncated) {
+            info[info::kReturn] = static_cast<float>(return_);
+            info[info::kLength] = static_cast<float>(length_);
+            info[info::kOutcome] = outcome;
+            info[info::kTicks] = static_cast<float>(w.gameTicks());
+            info[info::kInvalidActions] = static_cast<float>(invalid_);
+            info[info::kSpiceHarvested] = 0;
+            info[info::kValueKilled] = static_cast<float>(valueKilled_);
+            info[info::kValueLost] = static_cast<float>(valueLost_);
+            info[info::kHouse] = static_cast<float>(house_);
+            return true;
+        }
+        return false;
+    }
     if (!cfg_.builtinAgent && !apply(action)) ++invalid_;
     // The game ends like in the frontend: once the local side (the agent) has won or lost. The
     // skirmish rules set lose_ independently of gameOver_ (a third side, e.g. sandworms, can keep

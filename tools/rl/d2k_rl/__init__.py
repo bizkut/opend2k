@@ -58,6 +58,7 @@ class _Cfg(C.Structure):
         ("credits", C.c_uint32), ("tech_level", C.c_int32), ("grid", C.c_int32), ("obs_size", C.c_int32),
         ("builtin_agent", C.c_int32), ("shaping", C.c_float), ("seed", C.c_uint32),
         ("building_kill_bonus", C.c_float), ("time_penalty", C.c_float),
+        ("scenario", C.c_int32), ("battle_units", C.c_int32), ("opponent", C.c_int32),
     ]
 
 
@@ -113,7 +114,7 @@ class VecEnv:
     """num_envs 1v1 skirmishes; the agent is side 0, the built-in AI side 1. Auto-resets.
 
     Config keywords (d2k_cfg): ticks_per_step, max_ticks, difficulty, house, credits, tech_level,
-    grid, obs_size, builtin_agent, shaping, seed.
+    grid, obs_size, builtin_agent, shaping, seed, scenario, battle_units, opponent.
     """
 
     def __init__(self, data_dir: str | None = None, map: str = "2PLAY10.MAP", num_envs: int = 64,
