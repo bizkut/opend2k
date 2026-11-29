@@ -777,7 +777,8 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 
 - The gains hold on held-out games. Teacher v3 roughly doubles the win rate at every Normal setting and triples it at Hard.
 - **Fairness:** the teacher acts only through the agent's interface and observation (shroud-limited planes, visible entities, own scalars) plus static template data. The strategy is hand-written, though: a model that copies it shows the interface can learn it, not that the agent discovered it. Claims of learned play wait for RL that improves on the teacher.
-- Next: restart the copying curriculum from teacher v3 on the entity interface; gates use held-out (seed 940000001) teacher numbers, and promotion picks are re-scored there.
+- **Curriculum v3 (running):** `tools/rl/curriculum.py --prefix v3 --init runs/m1_easy10500/model_600.pt` trains the seven stages in order, 6M copying steps each. It scores every checkpoint on the selection games (seed 920000001) while training runs, then re-scores the best on the held-out games (seed 940000001). It promotes `runs/v3_<stage>.pt` only within 3 points of the teacher's held-out rate above, and stops at the first failure. One line per stage in `runs/v3_curriculum.log`.
+
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -906,3 +907,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.43 (2026-11-29): teacher v2 (MCV unstuck, harvester replacement, base defence, shroud exploration) from per-house loss diagnosis; paired results 88→98 % Easy 10,500, 33→62 % Normal 10,500, 17→20 % Normal 5,000, 6→12 % Hard.
 - v1.44 (2026-11-29): milestone 1 passes (entity BC 86.8 % vs stage 1 87.5 %, paired); own units capped at 96 of the 128 entity slots.
 - v1.45 (2026-11-29): teacher v3 (gather at a rally point, attack in waves of 12); upgrades and unit-mix rules rejected; held-out validation (seed 940000001): Normal 10,500 32.9→65.3 %, Normal 5,000 14.1→23.8 %, Hard 3.9→13.2 %.
+- v1.46 (2026-11-29): `tools/rl/curriculum.py` driver; curriculum v3 (teacher v3, entity interface) started.
