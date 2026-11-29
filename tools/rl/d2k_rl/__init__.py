@@ -25,6 +25,7 @@ PLANES = [
     "own_building_health", "own_building_type",
     "enemy_infantry", "enemy_vehicles", "enemy_aircraft", "enemy_unit_health", "enemy_unit_type",
     "enemy_building_health", "enemy_building_type", "placement", "crate", "order_recency",
+    "rally_target", "field_target",
 ]
 INFO = ["return", "length", "outcome", "ticks", "invalid_actions", "spice_harvested", "value_killed", "value_lost",
         "house"]

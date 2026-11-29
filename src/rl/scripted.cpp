@@ -265,23 +265,10 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
         const double mx = mapW_ - 1 - bx, my = mapH_ - 1 - by;  // the mirror of the own base
         const double ml = std::max(1.0, std::hypot(mx - bx, my - by));
         const double rx = bx + (mx - bx) * kRallyDist / ml, ry = by + (my - by) * kRallyDist / ml;
-        // Target from (sx, sy): the nearest visible enemy building; with none in sight, the mirror
-        // of the own base while it is unexplored, then the nearest shrouded tile (§12.8).
+        // Target from (sx, sy): shared with the observation's target planes (§12.8, §12.13).
         auto target = [&](double sx, double sy) {
-            const std::uint8_t* eb = planes + kPlaneEnemyBuildingHealth * plane;
-            const std::uint8_t* shroud = planes + kPlaneShroud * plane;
-            double tx = mx, ty = my, bd = 1e18;
-            const bool mirrorHidden = shroud[static_cast<std::size_t>(int(my)) * S + int(mx)] != 0;
-            for (const std::uint8_t* p : {eb, mirrorHidden ? nullptr : shroud}) {
-                if (!p) break;
-                for (int y = 0; y < mapH_; ++y)
-                    for (int x = 0; x < mapW_; ++x)
-                        if (p[static_cast<std::size_t>(y) * S + x]) {
-                            const double d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
-                            if (d < bd) bd = d, tx = x, ty = y;
-                        }
-                if (bd < 1e18) break;
-            }
+            double tx, ty;
+            attackTarget(planes, S, mapW_, mapH_, mx, my, sx, sy, tx, ty);
             return cellAt(tx, ty);
         };
         enum Where { kNone, kRally, kField, kHome };

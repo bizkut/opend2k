@@ -18,7 +18,8 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
 - **Interface:** layout 4 (§12.7, §12.12). Entity list (128), per-unit verbs with unit selection and target pointer, and the teacher's rally/defence inputs.
 - **Copying curriculum on teacher v3** (`tools/rl/curriculum.py`, §12.10-12.12):
   - Stage 1 (Easy 10,500) is not passed yet; the gate is 95.8 % held-out.
-  - Best so far: `v3c_easy10500/model_700`, 90.7 % held-out. Run `v3d` continues it for 6M steps.
+  - Best so far: `v3c_easy10500/model_700`, 90.7 % held-out. `v3d` (6M more steps from it) did not improve: checkpoints 100-300 scored 86.8-89.1 % on the selection set, so it was stopped.
+  - Running: **`v3e`**, the same continuation on layout 5 (fix 3, §12.13).
   - Remaining gap: attack timing (83 % agreement) and attack destination (92 %).
 - **Tank battle (milestone 2, §12.11):** RL after copying focus fire wins **85.3 %** against 76.5 % for scripted focus fire (864 held-out battles), `runs/battle_rl_best.pt`. This is the first result beyond a hand-written player. Transfer to full games is untested; two scripted focus-fire rules made the full-game teacher worse.
 - **Superseded:** the layout-2 copying curriculum on teacher v1 (stages 1-5, v1.31-v1.40). Paired result: level with teacher v1 except Normal 10,500 (+9) and 7,500 (+5); Easy 5,000 was 4.4 points behind.
@@ -27,7 +28,7 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
 
 | # | Step | Gate / decision point |
 |---|---|---|
-| 1 | Finish stage 1 (`v3d`). If it stalls: **fix 3**, expose the teacher's attack target cell, as fix 2 did for the rally inputs. If still short: the owner decides the gate | ≥ 95.8 % held-out |
+| 1 | Finish stage 1 (`v3e`, fix 3: the teacher's attack target as observation planes, §12.13). If still short: the owner decides the gate | ≥ 95.8 % held-out |
 | 2 | Copying stages 2-7 on teacher v3 (Easy 5,000 → Normal 10,500 / 7,500 / 6,250 / 5,000 → Hard 10,500), automatic via the driver | Within 3 points of the teacher's held-out rate (table above) |
 | 3 | Resolve the `--bc-reg` slowdown: a timed first update on an idle GPU, then fix it. PPO in full games uses the regulariser | ≥ 1,000 steps/s with `--bc-reg 0.5` |
 | 4 | **Full-game PPO** from the copied models, starting at Normal 10,500 (teacher 65 %) | Beat teacher v3 on paired held-out games; this is the first "beyond the teacher" test in full games |
@@ -872,6 +873,18 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
       - Why the time-limit games rise (e.g. units pursuing targets instead of advancing) was not measured; it is a hypothesis.
     - What this shows: these two focus-fire rules hurt teacher v3. What it does **not** show: whether the learned battle policy (`battle_rl_best.pt`) helps in full games. That transfer is untested. The experiment code was removed; the teacher is unchanged.
   - **Unresolved slowdown:** the first launch with the default `--bc-reg 0.5` ran at 13 steps/s; the sampled process was waiting on MPS syncs. With `--bc-reg 0` a profiled run (`D2K_PROFILE=1`) did each update in ~5-7 s. A `--bc-reg 0.5` profiled run printed no update within 150 s, but its exit status was lost and it shared the GPU with two other runs. So the regulariser is the working hypothesis, not a confirmed cause. Needs a timed first update with `--bc-reg 0.5` on an idle GPU before PPO in full games (which uses the regulariser).
+
+### 12.13 Layout 5: the teacher's attack target (fix 3, v1.57)
+- **Why:** `v3c_easy10500/model_700` copied the gather orders almost perfectly (rally move 99.5 %), but attack launches (83.3 %) and attack destinations (91.8 %) less well. Continuing it for 6M steps (`v3d`) stayed at 87-89 %.
+- **Change:**
+  - The teacher's target choice (visible enemy building nearest the source; else the mirror of the own base while shrouded; else the nearest shroud) is now one function, `attackTarget()` in `env.cpp`, used by both the teacher and the env.
+  - Two new planes (24 → 25 planes, layout 5) mark the target tile with 255. Plane 23 marks it from the rally point (when there is a base). Plane 24 marks it from the centroid of the idle armed squad units out in the field (when there are any).
+  - Checkpoints from layout 4 load with zero weights for the new plane channels (`patch.weight` adapted).
+- **Checks:**
+  - Teacher unchanged (Normal 10,500 301 / 51 / 80; Easy 10,500 427 / 0 / 5); ctest 4/4; `rl_env_test` passes.
+  - Over 3,000 steps × 72 Normal 10,500 games, 2,680 of 2,723 offensive attack orders go to a cell marked by one of the planes (98.4 %).
+  - The rest are rally- and field-group orders whose cause is not pinned down. Likely float rounding at the radius boundaries: the teacher works from rescaled entity positions, the env from tiles.
+- **Run `v3e`:** `curriculum.py --prefix v3e --init runs/v3c_easy10500/model_700.pt`; stage 1 gate ≥ 95.8 % held-out.
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -1011,3 +1024,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.54 (2026-11-29): battle RL `model_600` 85.3 % vs focus fire 76.5 % on 864 held-out battles (promoted `battle_rl_best.pt`); `--init` zeroes never-seen input weights for layout 4; v3c relaunched.
 - v1.55 (2026-11-29): scripted focus fire in full games makes the teacher worse (Normal 10,500 65 → 25 / 61 %; Hard 13 → 2 / 11 %); the battle gain does not transfer through a hand-written rule.
 - v1.56 (2026-11-29): status rewritten ("Where we are", roadmap with gates); phases 3 and 4a updated; teacher-v1 curriculum summarised as superseded.
+- v1.57 (2026-11-29): v3d stalled (87-89 %); fix 3: layout 5 adds the teacher's attack-target planes (shared `attackTarget()`); curriculum v3e started.

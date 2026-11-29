@@ -42,10 +42,10 @@ constexpr int kUnitItems = formats::kMaxUnitTypes;          // 60
 constexpr int kMaxEntities = 128, kEntityFeatures = 24;
 constexpr std::size_t kMaxOwnUnitEntities = 96;  // own units beyond this are not listed (nor selectable)
 constexpr int kActionHeads = 6 + kMaxEntities;
-constexpr int kPlanes = 23;
+constexpr int kPlanes = 25;
 constexpr int kScalars = 256;
 constexpr int kInfoSize = 9;
-constexpr int kLayoutVersion = 4;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
+constexpr int kLayoutVersion = 5;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
 // The scripted teacher's gather-and-defend geometry (plan §12.9), shared with the observation
 // features that expose it (entity::kRallyDist.., scalar::kRallyIdle, kBaseThreat; plan §12.12).
 // Base centre = mean tile of the own buildings' tiles; rally = kRallyDist tiles from it towards
@@ -71,8 +71,17 @@ enum Plane : int {
     // at kOrderRecencyMax and scaled to 0..255 (255 = never / long ago). The agent's own action
     // history, so a policy (and the scripted teacher) can pace orders without hidden counters.
     kPlaneOrderRecency,
+    // The scripted teacher's attack target (plan §12.13), 255 on one tile: from the rally point
+    // (base present), and from the centroid of the idle armed squad units out in the field.
+    kPlaneRallyTarget, kPlaneFieldTarget,
 };
-static_assert(kPlaneOrderRecency + 1 == kPlanes);
+static_assert(kPlaneFieldTarget + 1 == kPlanes);
+
+// The teacher's offensive target from (sx, sy), read from an observation (planes [kPlanes][S][S],
+// map W x H): the nearest visible enemy building tile; with none, the mirror (mx, my) of the own
+// base while it is shrouded, else the nearest shrouded tile, else the mirror.
+void attackTarget(const std::uint8_t* planes, int S, int W, int H, double mx, double my, double sx, double sy,
+                  double& tx, double& ty);
 
 // Scalar layout (offsets into the kScalars floats).
 namespace scalar {

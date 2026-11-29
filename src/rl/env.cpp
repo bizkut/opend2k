@@ -17,6 +17,26 @@ using namespace game;
 
 const char* engineRev() { return D2K_RL_ENGINE_REV; }
 
+void attackTarget(const std::uint8_t* planes, int S, int W, int H, double mx, double my, double sx, double sy,
+                  double& tx, double& ty) {
+    const std::size_t plane = static_cast<std::size_t>(S) * S;
+    const std::uint8_t* eb = planes + kPlaneEnemyBuildingHealth * plane;
+    const std::uint8_t* shroud = planes + kPlaneShroud * plane;
+    tx = mx, ty = my;
+    double bd = 1e18;
+    const bool mirrorHidden = shroud[static_cast<std::size_t>(int(my)) * S + int(mx)] != 0;
+    for (const std::uint8_t* p : {eb, mirrorHidden ? nullptr : shroud}) {
+        if (!p) break;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (p[static_cast<std::size_t>(y) * S + x]) {
+                    const double d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+                    if (d < bd) bd = d, tx = x, ty = y;
+                }
+        if (bd < 1e18) break;
+    }
+}
+
 namespace {
 
 constexpr int kAgent = 0;
@@ -660,6 +680,8 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
     const double rx = bx + (mxr - bx) * rally::kDist / ml, ry = by + (myr - by) * rally::kDist / ml;
     int rallyIdle = 0;
     bool baseThreat = false;
+    double fieldX = 0, fieldY = 0;
+    int field = 0;
     for (int j = 0; j < static_cast<int>(entities_.size()); ++j) {
         const EntityRef& ref = entities_[j];
         const Side& side = w.sides()[ref.side];
@@ -712,6 +734,8 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
                 f[entity::kAtRally] = idle && squadUnit(u, true) && dr <= rally::kRadius;
                 f[entity::kNearBase] = std::hypot(ux - bx, uy - by) <= rally::kBaseRadius;
                 rallyIdle += f[entity::kAtRally] > 0;
+                if (idle && squadUnit(u, true) && dr > rally::kRadius && !f[entity::kNearBase])
+                    fieldX += ux, fieldY += uy, ++field;
             } else if (ref.side != kAgent && hasBase && t.primaryWeapon >= 0 && t.specialBehavior != behaviour::kSandworm &&
                        (ux - bx) * (ux - bx) + (uy - by) * (uy - by) < rally::kDefendRadius * rally::kDefendRadius) {
                 baseThreat = true;
@@ -754,6 +778,16 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
         const CellRange r = range(c);
         for (int y = r.y0; y < r.y1; ++y)
             for (int x = r.x0; x < r.x1; ++x) P(kPlaneOrderRecency, x, y) = v;
+    }
+    // The teacher's attack targets (plan §12.13), from the planes written above.
+    if (hasBase) {
+        double tx, ty;
+        attackTarget(planes, Sz, W, H, mxr, myr, rx, ry, tx, ty);
+        P(kPlaneRallyTarget, int(tx), int(ty)) = 255;
+        if (field > 0) {
+            attackTarget(planes, Sz, W, H, mxr, myr, fieldX / field, fieldY / field, tx, ty);
+            P(kPlaneFieldTarget, int(tx), int(ty)) = 255;
+        }
     }
 
     int ownUnits = 0, ownBuildings = 0, enemyUnits = 0, enemyBuildings = 0;

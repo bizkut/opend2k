@@ -13,7 +13,7 @@ extern "C" {
 
 /* Version of the observation / mask / action layout (planes, scalars, masks, action heads and
  * their meaning). Bump on any change that makes trained policies incompatible. */
-#define D2K_RL_LAYOUT_VERSION 4
+#define D2K_RL_LAYOUT_VERSION 5
 
 typedef struct d2k_cfg {
     int32_t ticks_per_step;   /* model ticks per decision (8) */
