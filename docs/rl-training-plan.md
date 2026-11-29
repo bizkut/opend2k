@@ -746,6 +746,38 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 - Remaining failure mode (not yet scripted): at Normal the army still arrives in waves and games grind on with steady losses. Candidates: gathering one army before attacking, factory upgrades and a better unit mix.
 - **Consequence:** every copied model (stages 1-5, `m1_easy10500`) learned teacher v1. The copying curriculum restarts from teacher v2 on the entity interface; gates are re-derived from the v2 numbers above.
 
+
+### 12.9 Teacher v3 (v1.45; owner: "script the remaining teacher gaps first")
+**Changes tried** (paired tuning games, seed 930000001; wins of 432):
+
+| Change | Easy 10,500 | Normal 10,500 | Normal 5,000 | Hard 10,500 | Kept |
+|---|---|---|---|---|---|
+| Teacher v2 | 423 | 268 | 87 | 51 | — |
+| Gather, then attack in waves of 8 | 426 | 226 | 67 | 22 | no |
+| **Gather, then attack in waves of 12** | **427** | **301** | **102** | **48** | **yes** |
+| Gather, then attack in waves of 16 | 428 | 276 | 95 | 50 | no |
+| + factory upgrades at 1,500+ credits | 420 | 163 | 103 | 21 | no |
+| + unit mix (fewer of the two priciest types) | 427 | 301 | 102 | 48 | no (no effect) |
+
+- **Gathering:** idle armed units within 15 tiles of the base move to a rally point 8 tiles from the base centre towards the enemy. Once 12 idle units stand within 5 tiles of it, they attack-move together to the §12.8 target. Idle units out in the field (after a fight) keep attacking towards the target nearest them. This replaces v1/v2's per-cell squads, which left as soon as 10 armed units existed and arrived in waves.
+- **Upgrades** cost 1,500+ credits early and delay the army; dropped. The mix rule never changed a choice.
+- **Houses at Normal (144 games each, tuning seed):** 10,500: Atreides 71 % (49 % in v2), Harkonnen 69 %, Ordos 69 %. 5,000: 24 / 31 / 33 %; the built-in AI is also weakest as Atreides there (1 / 4 / 3 %). No house-specific rule.
+
+**Held-out validation** (seed 940000001, never used for tuning; 432 games, random house):
+
+| Setting | Teacher v1 | **Teacher v3** | Built-in AI in our seat |
+|---|---|---|---|
+| Easy 10,500 | 387 / 20 / 25 = 89.6 % | **427 / 0 / 5 = 98.8 %** | 88.0 % |
+| Easy 5,000 | 66.0 % | **305 / 55 / 72 = 70.6 %** | 44.9 % |
+| Normal 10,500 | 32.9 % | **282 / 47 / 103 = 65.3 %** | 19.2 % |
+| Normal 7,500 | 12.0 % | **131 / 198 / 103 = 30.3 %** | 7.6 % |
+| Normal 6,250 | 10.9 % | **98 / 253 / 81 = 22.7 %** | 3.9 % |
+| Normal 5,000 | 14.1 % | **103 / 237 / 92 = 23.8 %** | 3.0 % |
+| Hard 10,500 | 3.9 % | **57 / 247 / 128 = 13.2 %** | 1.2 % |
+
+- The gains hold on held-out games. Teacher v3 roughly doubles the win rate at every Normal setting and triples it at Hard.
+- **Fairness:** the teacher acts only through the agent's interface and observation (shroud-limited planes, visible entities, own scalars) plus static template data. The strategy is hand-written, though: a model that copies it shows the interface can learn it, not that the agent discovered it. Claims of learned play wait for RL that improves on the teacher.
+- Next: restart the copying curriculum from teacher v3 on the entity interface; gates use held-out (seed 940000001) teacher numbers, and promotion picks are re-scored there.
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -873,3 +905,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.42 (2026-11-29): layout-3 teacher identical to layout 2 in all four settings incl. Easy 10,500; stage 1 paired reference 87.5 % (layout-2 worktree); milestone 1 gate ≥ 84.5 %.
 - v1.43 (2026-11-29): teacher v2 (MCV unstuck, harvester replacement, base defence, shroud exploration) from per-house loss diagnosis; paired results 88→98 % Easy 10,500, 33→62 % Normal 10,500, 17→20 % Normal 5,000, 6→12 % Hard.
 - v1.44 (2026-11-29): milestone 1 passes (entity BC 86.8 % vs stage 1 87.5 %, paired); own units capped at 96 of the 128 entity slots.
+- v1.45 (2026-11-29): teacher v3 (gather at a rally point, attack in waves of 12); upgrades and unit-mix rules rejected; held-out validation (seed 940000001): Normal 10,500 32.9→65.3 %, Normal 5,000 14.1→23.8 %, Hard 3.9→13.2 %.

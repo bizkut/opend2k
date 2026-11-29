@@ -3,6 +3,8 @@
 #include "game/world.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 
 namespace d2k::rl {
 
@@ -201,36 +203,25 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
             return;
         }
     }
-    int armed = 0;
-    for (int t = 0; t < T_.unitCount; ++t)
-        if (T_.units[t].primaryWeapon >= 0 && T_.units[t].specialBehavior == 0)
-            armed += int(sc[scalar::kUnitsPerType + t] * 10 + 0.5f);
-    if (vm[kSelAttackMove] && armed >= 10 && threat < 0) {
-        const std::uint8_t* select = dst(kSelAttackMove) + C + kMaxEntities;
-        auto inCell = [&](int j, int c) {
-            const float* ent = entities + j * kEntityFeatures;
-            int x = int(ent[entity::kX] * S + 0.5f), y = int(ent[entity::kY] * S + 0.5f);
-            int ec = std::clamp(y * G / mapH_, 0, G - 1) * G + std::clamp(x * G / mapW_, 0, G - 1);
-            return ec == c;
-        };
-        // Pacing from the observation: a cell's squad is sent again only once the order-recency
-        // plane shows no order from that cell for kOrderRecencyMax decisions (255).
-        const std::uint8_t* rec = planes + kPlaneOrderRecency * plane;
-        const std::uint8_t* eb = planes + kPlaneEnemyBuildingHealth * plane;
-        for (int c = 0; c < C; ++c) {
-            const int x0 = (c % G) * mapW_ / G, y0 = (c / G) * mapH_ / G;
-            bool present = false;
-            for (int j = 0; j < kMaxEntities && !present; ++j) present = select[j] && inCell(j, c);
-            if (!present || rec[static_cast<std::size_t>(y0) * S + x0] < 255) continue;
-            double sx, sy;
-            cellCentre(c, sx, sy);
-            // Target: the nearest visible enemy building; with none in sight, the mirror of the own
-            // base while it is unexplored, then the nearest shrouded tile (the opponent's last
-            // buildings hide there; plan §12.8).
-            double tx = mapW_ - 1 - bx, ty = mapH_ - 1 - by;
+    // Offensive, while no armed enemy threatens the base (plan §12.9). Idle armed units near the
+    // base gather at a rally point on the enemy side of it; once kWave of them stand there, they
+    // attack together. Idle units out in the field (after a fight) carry on attacking. (The v1/v2
+    // teacher sent each map cell's units as soon as 10 existed, so they arrived in waves.)
+    if (vm[kSelAttackMove] && threat < 0) {
+        constexpr int kWave = 12;  // swept 8 / 12 / 16 on paired games (plan §12.9)
+        constexpr double kRallyDist = 8, kRallyRadius = 5, kBaseRadius = 15;
+        const std::uint8_t* selA = dst(kSelAttackMove) + C + kMaxEntities;
+        const std::uint8_t* selM = vm[kSelMove] ? dst(kSelMove) + C + kMaxEntities : nullptr;
+        const double mx = mapW_ - 1 - bx, my = mapH_ - 1 - by;  // the mirror of the own base
+        const double ml = std::max(1.0, std::hypot(mx - bx, my - by));
+        const double rx = bx + (mx - bx) * kRallyDist / ml, ry = by + (my - by) * kRallyDist / ml;
+        // Target from (sx, sy): the nearest visible enemy building; with none in sight, the mirror
+        // of the own base while it is unexplored, then the nearest shrouded tile (§12.8).
+        auto target = [&](double sx, double sy) {
+            const std::uint8_t* eb = planes + kPlaneEnemyBuildingHealth * plane;
             const std::uint8_t* shroud = planes + kPlaneShroud * plane;
-            const bool mirrorHidden = shroud[static_cast<std::size_t>(int(ty)) * S + int(tx)] != 0;
-            double bd = 1e18;
+            double tx = mx, ty = my, bd = 1e18;
+            const bool mirrorHidden = shroud[static_cast<std::size_t>(int(my)) * S + int(mx)] != 0;
             for (const std::uint8_t* p : {eb, mirrorHidden ? nullptr : shroud}) {
                 if (!p) break;
                 for (int y = 0; y < mapH_; ++y)
@@ -241,11 +232,28 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
                         }
                 if (bd < 1e18) break;
             }
-            a[0] = kSelAttackMove;
-            for (int j = 0; j < kMaxEntities; ++j) if (select[j]) a[6 + j] = inCell(j, c);
-            a[4] = std::clamp(int(ty) * G / mapH_, 0, G - 1) * G + std::clamp(int(tx) * G / mapW_, 0, G - 1);
-            return;
+            return cellAt(tx, ty);
+        };
+        enum Where { kNone, kRally, kField, kHome };
+        std::array<Where, kMaxEntities> where{};
+        int rally = 0, field = 0, home = 0;
+        double fx = 0, fy = 0;
+        for (int j = 0; j < kMaxEntities; ++j) {
+            const float* ent = entities + static_cast<std::size_t>(j) * kEntityFeatures;
+            if (!selA[j] || ent[entity::kMoving] > 0.5f || ent[entity::kAttacking] > 0.5f) continue;
+            const double x = ent[entity::kX] * S, y = ent[entity::kY] * S;
+            if (std::hypot(x - rx, y - ry) <= kRallyRadius) where[j] = kRally, ++rally;
+            else if (std::hypot(x - bx, y - by) > kBaseRadius) where[j] = kField, ++field, fx += x, fy += y;
+            else if (selM && selM[j]) where[j] = kHome, ++home;
         }
+        auto order = [&](int verb, Where w, int dstCell) {
+            a[0] = verb;
+            a[4] = dstCell;
+            for (int j = 0; j < kMaxEntities; ++j) a[6 + j] = where[j] == w;
+        };
+        if (rally >= kWave) return order(kSelAttackMove, kRally, target(rx, ry));
+        if (field > 0) return order(kSelAttackMove, kField, target(fx / field, fy / field));
+        if (home > 0) return order(kSelMove, kHome, cellAt(rx, ry));
     }
     if (vm[kRepair] && sc[scalar::kCredits] > 0.2f) {  // repairs cost credits: only with > 2,000 to spare
         a[0] = kRepair;
