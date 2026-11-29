@@ -1,28 +1,51 @@
 # RL Training Plan for OpenD2K
 
-Status: **v1.40**: copying-only curriculum (owner's decision) complete. Scores below are the paired check (agent and teacher on the same fresh 432 games) unless marked.
-- **Stage 1** (Easy 10,500): 89 % vs teacher 90 % (older seed, not paired).
-- **Stage 2** (Easy 5,000): 62.5 % vs teacher 66.9 %, **4.4 points behind, outside the "within 3" gate**. Promoted as `runs/stage2_all_easy5000.pt` on an unpaired comparison; superseded by later stages, not re-run.
-- **Stage 3** (Normal 10,500): **42.4 % vs teacher 33.3 % (+9.0)**, the one clear win over the teacher. `runs/stage3_all_normal10500.pt`.
-- **Stage 4a** (Normal 7,500): 20.8 % vs teacher 16.0 % (+4.9, probably ahead). `runs/stage4a_all_normal7500.pt`.
-- **Stage 4b** (Normal 6,250): 14.1 % vs teacher 13.4 % (level). `runs/stage4b_all_normal6250.pt`.
-- **Stage 4c** (Normal 5,000, the original credits): 17.4 % vs teacher 17.1 % (level); the built-in AI in our seat wins 2.8 %. `runs/stage4c_all_normal5000.pt`.
-- **Stage 5** (Hard 10,500): 6.0 % vs teacher 5.8 % (level). `runs/stage5_all_hard10500.pt`. Going past the teacher needs Phase 4a/5.
-- **Paired check (the same 432 games, seed 930000001, none used for selection):**
+Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the change log is at the bottom.
 
-  | Setting | Agent | Teacher | Built-in AI in our seat | Agent − teacher |
-  |---|---|---|---|---|
-  | Easy 5,000 | 62.5 % | 66.9 % | 45.4 % | −4.4 |
-  | Normal 10,500 | 42.4 % | 33.3 % | 19.2 % | **+9.0** |
-  | Normal 7,500 | 20.8 % | 16.0 % | 9.0 % | +4.9 |
-  | Normal 6,250 | 14.1 % | 13.4 % | 6.0 % | +0.7 |
-  | Normal 5,000 | 17.4 % | 17.1 % | 2.8 % | +0.2 |
-  | Hard 10,500 | 6.0 % | 5.8 % | 1.2 % | +0.2 |
+## Where we are
+- **Teacher v3** (`src/rl/scripted.cpp`, §12.8-12.9). Hand-written; acts only through the agent's interface and observation. Held-out results (seed 940000001, 432 games, random house):
 
-  - Only Normal 10,500 is clearly above the teacher; Normal 7,500 is probably above (about 1.5 standard errors); the rest are level.
-  - Easy 5,000 misses the "within 3 points" gate by 1.4 points on these games; it is superseded by the later stages and not re-run.
+  | Setting | Teacher v3 | Built-in AI in our seat |
+  |---|---|---|
+  | Easy 10,500 | 98.8 % | 88.0 % |
+  | Easy 5,000 | 70.6 % | 44.9 % |
+  | Normal 10,500 | 65.3 % | 19.2 % |
+  | Normal 7,500 | 30.3 % | 7.6 % |
+  | Normal 6,250 | 22.7 % | 3.9 % |
+  | Normal 5,000 | 23.8 % | 3.0 % |
+  | Hard 10,500 | 13.2 % | 1.2 % |
 
-This file is revised until the plan is agreed; the change log is at the bottom.
+- **Interface:** layout 4 (§12.7, §12.12). Entity list (128), per-unit verbs with unit selection and target pointer, and the teacher's rally/defence inputs.
+- **Copying curriculum on teacher v3** (`tools/rl/curriculum.py`, §12.10-12.12):
+  - Stage 1 (Easy 10,500) is not passed yet; the gate is 95.8 % held-out.
+  - Best so far: `v3c_easy10500/model_700`, 90.7 % held-out. Run `v3d` continues it for 6M steps.
+  - Remaining gap: attack timing (83 % agreement) and attack destination (92 %).
+- **Tank battle (milestone 2, §12.11):** RL after copying focus fire wins **85.3 %** against 76.5 % for scripted focus fire (864 held-out battles), `runs/battle_rl_best.pt`. This is the first result beyond a hand-written player. Transfer to full games is untested; two scripted focus-fire rules made the full-game teacher worse.
+- **Superseded:** the layout-2 copying curriculum on teacher v1 (stages 1-5, v1.31-v1.40). Paired result: level with teacher v1 except Normal 10,500 (+9) and 7,500 (+5); Easy 5,000 was 4.4 points behind.
+
+## Roadmap (next steps in order)
+
+| # | Step | Gate / decision point |
+|---|---|---|
+| 1 | Finish stage 1 (`v3d`). If it stalls: **fix 3**, expose the teacher's attack target cell, as fix 2 did for the rally inputs. If still short: the owner decides the gate | ≥ 95.8 % held-out |
+| 2 | Copying stages 2-7 on teacher v3 (Easy 5,000 → Normal 10,500 / 7,500 / 6,250 / 5,000 → Hard 10,500), automatic via the driver | Within 3 points of the teacher's held-out rate (table above) |
+| 3 | Resolve the `--bc-reg` slowdown: a timed first update on an idle GPU, then fix it. PPO in full games uses the regulariser | ≥ 1,000 steps/s with `--bc-reg 0.5` |
+| 4 | **Full-game PPO** from the copied models, starting at Normal 10,500 (teacher 65 %) | Beat teacher v3 on paired held-out games; this is the first "beyond the teacher" test in full games |
+| 5 | **Battle-skill transfer:** mix tank-battle episodes into full-game PPO, starting from the step-4 model plus battle training | Full-game win rate above step 4 without battles, paired games |
+| 6 | Harder settings with PPO: Normal 5,000 (the original setup), then Hard 10,500 and Hard 5,000 | Beat the teacher and the built-in AI in our seat |
+| 7 | Phase 4: other maps. Phase 5: self-play league (needs per-side fog) | §6 |
+
+**Rules carried forward:**
+- Every promotion is decided on held-out games, paired with the teacher on the same seeds.
+- Teacher changes are validated on a seed they were not tuned on.
+- Any teacher or layout change restarts copying.
+- PPO watches `klmax`. One bad update wrecked a battle checkpoint (§12.11); add an early-stop rule if that recurs.
+
+**Open risks:**
+- Copying at ~2,000 steps/s makes each curriculum stage ~1 h.
+- Teacher v3 was tuned on seed 930000001; the held-out numbers are the reference.
+- Atreides is weakest at Normal 5,000 for both the teacher and the built-in AI.
+- Full-game PPO previously settled ~4 points *below* copying (layout 2, §11). Step 4 may need the regulariser and the lower learning rate from the start.
 
 Goal: train an agent that plays one side of a Dune 2000 skirmish through the deterministic C++ simulation (`d2k::game::World`). The first target is beating the built-in AI 1v1; self-play comes after that.
 
@@ -229,9 +252,9 @@ const char* d2k_last_error(void);
 | **0. Bench** ✅ | `d2k_rl` SDL-free loader; `d2k_bench` CLI: skirmish, built-in AI on both sides, tick to the end | Done: §10 |
 | **1. Env core** ✅ | `src/rl/env.{hpp,cpp}` (`Env`, `VecEnv` thread pool), C ABI, `tests/rl_env_test.cpp` | Done: §11 |
 | **2. Python** ✅ | `tools/rl` (uv project): `ctypes` `VecEnv`, `smoke.py` | Done: §11 |
-| **3. PPO vs AI** (running) | `tools/rl/train.py` + `d2k_rl/model.py`; curriculum and gates revised in v1.18 (§11 "Curriculum v2") | Relative gates: beat the scripted teacher and the built-in AI in the same seat, on 144 held-out games |
+| **3. Copy the teacher, then PPO vs AI** (running) | `tools/rl/train.py`, `curriculum.py`; teacher v3; copying curriculum on layout 4 (§12.9-12.12), then PPO (roadmap steps 3-4, 6) | Held-out, paired with the teacher: copying within 3 points; PPO above the teacher |
 | **4. Generalize** | all MP maps, all 3 houses, randomized setup | Win rate vs Hard across maps |
-| **4a. Entity interface (AlphaStar-style)** | §12: entity list observation, unit-selection and target pointer heads, full command set, transformer entity encoder | §12 acceptance |
+| **4a. Entity interface (AlphaStar-style)** (milestones 1-2 done) | §12: entity list, unit-selection and target heads (layout 3-4); tank-battle scenario and battle RL (§12.11); transfer to full games (roadmap step 5) | §12.6; milestone 1 passed (86.8 % vs 87.5 %); battle RL 85.3 % vs scripted 76.5 % |
 | **5. Self-play** | per-side visibility plane, AlphaStar-style league (main agent, past checkpoints, exploiters, built-in AI), Elo tracking | Monotone Elo; still beats built-in Hard |
 | **6. Integrate (optional)** | Load an exported policy (ONNX → C++ inference) as an in-game AI option | Playable vs human in the SDL frontend |
 
@@ -987,3 +1010,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.53 (2026-11-29): v3b stage 1 failed (83.3 % held-out vs 95.8 % gate; gather orders copied at the wrong moments); layout 4 exposes the teacher's rally/defence inputs; curriculum v3c started.
 - v1.54 (2026-11-29): battle RL `model_600` 85.3 % vs focus fire 76.5 % on 864 held-out battles (promoted `battle_rl_best.pt`); `--init` zeroes never-seen input weights for layout 4; v3c relaunched.
 - v1.55 (2026-11-29): scripted focus fire in full games makes the teacher worse (Normal 10,500 65 → 25 / 61 %; Hard 13 → 2 / 11 %); the battle gain does not transfer through a hand-written rule.
+- v1.56 (2026-11-29): status rewritten ("Where we are", roadmap with gates); phases 3 and 4a updated; teacher-v1 curriculum summarised as superseded.
