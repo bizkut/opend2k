@@ -31,7 +31,7 @@ Status: **v1.56** (2026-11-29). This file is revised as work proceeds; the chang
 | 1 | ✅ Stage 1 accepted at 93.3 % held-out (owner decision, §12.14) | — |
 | 2 | ✅ Copying stages 2-3; stage 3 missed and copying stopped there (owner) | Within 3 points of the teacher's held-out rate |
 | 3 | ✅ `--bc-reg` cost in full games (Normal 10,500, same checkpoint, idle GPU): update 3.2 s without, 6.3 s with (the extra pass; ~2,050 vs ~1,150 steps/s). The battle-only 100× was not reproduced; no profiling needed | ≥ 1,000 steps/s ✅ |
-| 4 | **Full-game PPO**, running as `ppo_n10500` from `v4_normal10500_best.pt` (56.0 % held-out): `--total 20e6 --lr 1e-4 --ent 0.003 --bc-reg 0.5` | Beat teacher v3 (65.3 %) on paired held-out games; the first "beyond the teacher" test in full games |
+| 4 | **Full-game PPO**, running as `ppo_n10500` from `v4_normal10500_best.pt` (56.0 % held-out): `--total 20e6 --lr 1e-4 --ent 0.003 --bc-reg 0.5 --building-kill-bonus 1e-4 --time-penalty 1e-4` (the finishing reward cut stage-1 time-limit games 12 → 5 of 144 in v1.13; restarted minutes in after first launching without it) | Beat teacher v3 (65.3 %) on paired held-out games; the first "beyond the teacher" test in full games |
 | 5 | **Battle-skill transfer:** mix tank-battle episodes into full-game PPO, starting from the step-4 model plus battle training | Full-game win rate above step 4 without battles, paired games |
 | 6 | Harder settings with PPO: Normal 5,000 (the original setup), then Hard 10,500 and Hard 5,000 | Beat the teacher and the built-in AI in our seat |
 | 7 | Phase 4: other maps. Phase 5: self-play league (needs per-side fog) | §6 |
