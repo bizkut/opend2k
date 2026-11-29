@@ -779,6 +779,13 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 - **Fairness:** the teacher acts only through the agent's interface and observation (shroud-limited planes, visible entities, own scalars) plus static template data. The strategy is hand-written, though: a model that copies it shows the interface can learn it, not that the agent discovered it. Claims of learned play wait for RL that improves on the teacher.
 - **Curriculum v3 (running):** `tools/rl/curriculum.py --prefix v3 --init runs/m1_easy10500/model_600.pt` trains the seven stages in order, 6M copying steps each. It scores every checkpoint on the selection games (seed 920000001) while training runs, then re-scores the best on the held-out games (seed 940000001). It promotes `runs/v3_<stage>.pt` only within 3 points of the teacher's held-out rate above, and stops at the first failure. One line per stage in `runs/v3_curriculum.log`.
 
+### 12.10 Rare orders in copying (v1.47)
+- **Curriculum v3, stage 1 (`v3_easy10500`):** checkpoints 100 / 200 / 300 scored 49.1 / 52.1 / 56.7 % (selection games) against the 95.8 % gate. Most failures were time-limit games (130-173 of 432); few were losses.
+- **Diagnosis:**
+  - Sampling is not the cause: checkpoint 200 played its most likely action at 59 % (144 games).
+  - Per-order agreement (`imitation.py`): every other order type was copied 98-100 % of the time. But the teacher's **move to the rally point** (4.0 % of decisions) matched only **4 %** at checkpoint 200 and 66 % at ~4.5M steps. **Attack together** (1.8 %) matched 25 % and then 40 %. Noop and repair are 90 % of decisions and dominate the loss, so the army stayed home.
+- **Fix 1 (owner's choice):** `train.py --verb-balance 0.5` weights each decision by (batch share of the teacher's order type)^-0.5, normalised to mean 1, in the head-balanced imitation loss. The curriculum driver passes it by default. The v3 run was stopped at 5.8M steps; curriculum **v3b** restarts stage 1 from `m1_easy10500/model_600`.
+- If v3b stage 1 still misses the gate: fix 2, observation inputs for the teacher's counts (distance to the rally point per entity; idle armed units at the rally point).
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -908,3 +915,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.44 (2026-11-29): milestone 1 passes (entity BC 86.8 % vs stage 1 87.5 %, paired); own units capped at 96 of the 128 entity slots.
 - v1.45 (2026-11-29): teacher v3 (gather at a rally point, attack in waves of 12); upgrades and unit-mix rules rejected; held-out validation (seed 940000001): Normal 10,500 32.9→65.3 %, Normal 5,000 14.1→23.8 %, Hard 3.9→13.2 %.
 - v1.46 (2026-11-29): `tools/rl/curriculum.py` driver; curriculum v3 (teacher v3, entity interface) started.
+- v1.47 (2026-11-29): v3 stage 1 stalled at ~57 % (rare gather/attack orders copied 4-40 %); `--verb-balance 0.5` (sqrt inverse order-type frequency) in the imitation loss; curriculum v3b started.

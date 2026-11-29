@@ -29,13 +29,24 @@ from d2k_rl.stamps import check as check_stamps
 RUNS = Path(__file__).resolve().parent / "runs"
 
 
-def imitation_nll(head_logp: torch.Tensor, head_used: torch.Tensor) -> torch.Tensor:
+def imitation_nll(head_logp: torch.Tensor, head_used: torch.Tensor, verbs: torch.Tensor | None = None,
+                  verb_balance: float = 0.0) -> torch.Tensor:
     """Negative log-likelihood of the expert's actions, balanced over the action heads: each head's
     NLL is averaged over the decisions that use it, then the heads are summed. A plain mean over
     decisions lets the rare heads (which building, about 1 % of decisions; the attack target)
-    drown in the common ones - the cause of the wrong-factory failure in v1.23 (plan §11)."""
+    drown in the common ones - the cause of the wrong-factory failure in v1.23 (plan §11).
+
+    verb_balance > 0 also weights each decision by (share of its expert verb in the batch) ** -verb_balance,
+    so rare orders count more: teacher v3's gather and attack orders (6 % of decisions) were drowned by
+    noop and repair (90 %) and copied 4-25 % of the time (plan §12.10)."""
     used = (head_used > 0).float()
-    per_head = -((head_logp / head_used.clamp(min=1)) * used).sum((0, 1)) / used.sum((0, 1)).clamp(min=1.0)
+    w = torch.ones_like(head_logp[..., 0])
+    if verbs is not None and verb_balance > 0:
+        share = torch.bincount(verbs.flatten(), minlength=int(verbs.max()) + 1).float() / verbs.numel()
+        w = share[verbs].pow(-verb_balance)
+        w = w / w.mean()
+    used = used * w.unsqueeze(-1)
+    per_head = -((head_logp / head_used.clamp(min=1)) * used).sum((0, 1)) / used.sum((0, 1)).clamp(min=1e-6)
     return per_head.sum()
 
 
@@ -57,6 +68,8 @@ def parse():
     ap.add_argument("--max-ticks", type=int, default=60000)
     ap.add_argument("--building-kill-bonus", type=float, default=0.0,
                     help="reward per credit of opponent building value destroyed (not annealed)")
+    ap.add_argument("--verb-balance", type=float, default=0.0,
+                    help="imitation: weight decisions by (batch share of the expert verb) ** -x; 0.5 = sqrt inverse frequency")
     ap.add_argument("--time-penalty", type=float, default=0.0, help="reward per decision (not annealed)")
     ap.add_argument("--anneal-shaping", type=float, default=30e6, help="agent steps until shaping reaches 0")
     ap.add_argument("--lr", type=float, default=2.5e-4)
@@ -220,7 +233,7 @@ def main():
                 madv = adv[:, e]
                 madv = (madv - madv.mean()) / (madv.std() + 1e-8)
                 if bc:  # the expert's actions (they are the actions taken): head-balanced NLL
-                    pg = imitation_nll(head_logp, head_used)
+                    pg = imitation_nll(head_logp, head_used, actions[:, e, 0], a.verb_balance)
                 else:
                     pg = torch.max(-madv * ratio, -madv * ratio.clamp(1 - a.clip, 1 + a.clip)).mean()
                 v_loss = 0.5 * ((newv - returns[:, e]) ** 2).mean()
@@ -233,7 +246,7 @@ def main():
                         expert_hl, expert_hu, _, _ = model.forward_seq(planes[:, e], scalars[:, e], masks[:, e],
                                                                        entities[:, e], entity_masks[:, e],
                                                                        experts[:, e], dones[:, e], st, per_head=True)
-                        loss = loss + bc_reg * imitation_nll(expert_hl, expert_hu)
+                        loss = loss + bc_reg * imitation_nll(expert_hl, expert_hu, experts[:, e, 0], a.verb_balance)
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), a.max_grad_norm)
