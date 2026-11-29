@@ -799,6 +799,8 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
   - Over 3,000 steps × 72 games (Normal 10,500) the features match the teacher's decisions: rally count ≥ 12 at all 250 wave launches; none of the units in 8,149 rally moves flagged at rally; 1,329 defensive attack orders with the threat flag on.
 - Layout version 4. `--init` from layout-3 checkpoints loads every tensor (shapes unchanged) with a warning. The battle runs keep the layout-3 `build-dev` library.
 - **Curriculum v3c:** `curriculum.py --prefix v3c --init runs/v3b_easy10500/model_400.pt` (verb balance 0.5 as in v3b).
+  - The first launch was stopped after seconds. `load_compatible` copies same-shaped tensors verbatim, so the input weights of slots 20-22 and scalars 215-216 were still at their random initialisation (their inputs were always 0 in layout 3).
+  - `--init` from a layout < 4 checkpoint now zeroes those columns (`Policy.zero_inputs`), so the new features start with no effect. Checked: changing them moves the value output by 0.0, changing feature 19 by 0.095. Relaunched.
 
 ### 12.11 Milestone 2: tank battle micro scenario (v1.48)
 Owner: "start milestone 2". Purpose: train per-unit skills the teacher never shows (it never uses `sel_attack`, so the target head has no training signal; it selects only whole groups).
@@ -831,6 +833,9 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
       - `model_N` is saved right after update N's optimiser step.
       - Training games average recent episodes, so they show each policy with a lag: 84-89 % up to update 400, **70 % at update 410**, 89 % again at 420.
       - So one bad update at 400, with an **apparent** recovery in the training games by update 420. Those averages use training seeds and are noisy, and no checkpoint exists between 400 and 500; checkpoint 500's selection score is the real test. The logged KL (0.107 at update 400) was the last minibatch only. The log now reports the mean and the maximum over all minibatches (`kl`, `klmax`), to base any early-stop rule on measured drift.
+  - **Final battle result:** checkpoints 500 / 600 / 700: 84.0 / **85.2** / 79.9 % (selection). `model_600` on the held-out sets: **368** (seed 930000001) and **369** (950000001) of 432.
+    - Held-out total: **737 / 864 = 85.3 % vs scripted focus fire 661 / 864 = 76.5 % (+8.8 points, ~5 standard errors)** and attack-move 57.6 %.
+    - Promoted as `runs/battle_rl_best.pt`. **The first result where RL clearly goes beyond a hand-written player.**
   - **Unresolved slowdown:** the first launch with the default `--bc-reg 0.5` ran at 13 steps/s; the sampled process was waiting on MPS syncs. With `--bc-reg 0` a profiled run (`D2K_PROFILE=1`) did each update in ~5-7 s. A `--bc-reg 0.5` profiled run printed no update within 150 s, but its exit status was lost and it shared the GPU with two other runs. So the regulariser is the working hypothesis, not a confirmed cause. Needs a timed first update with `--bc-reg 0.5` on an idle GPU before PPO in full games (which uses the regulariser).
 ## 13. Staying compatible with upstream OpenD2K
 
@@ -968,3 +973,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.51 (2026-11-29): battle copy-then-PPO: checkpoint 300 beats scripted focus fire on three paired battle sets (1,296 battles: 80.8 vs 76.8 %).
 - v1.52 (2026-11-29): battle checkpoint 400 collapsed (52 %) after one bad PPO update; training-game averages suggest a recovery by update 420 (to be confirmed by checkpoint 500); `train.py` logs mean and max KL over all minibatches.
 - v1.53 (2026-11-29): v3b stage 1 failed (83.3 % held-out vs 95.8 % gate; gather orders copied at the wrong moments); layout 4 exposes the teacher's rally/defence inputs; curriculum v3c started.
+- v1.54 (2026-11-29): battle RL `model_600` 85.3 % vs focus fire 76.5 % on 864 held-out battles (promoted `battle_rl_best.pt`); `--init` zeroes never-seen input weights for layout 4; v3c relaunched.
