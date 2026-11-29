@@ -4,7 +4,8 @@
 // state, so a policy can imitate it exactly. Used as the Phase 1 acceptance check that the action
 // API can win, as the expert for behaviour cloning, and as a baseline.
 //
-// Priorities each decision: deploy the MCV; place a ready building; build power when below 130 %,
+// Priorities each decision: deploy the MCV, or move an MCV that cannot deploy where it stands to
+// the nearest cell with a free buildable 3x3 block; place a ready building; build power when below 130 %,
 // two refineries, a light and a heavy factory, a silo when storage is nearly full, a third
 // refinery when rich; the most expensive armed regular unit; repair a damaged building; with 10+
 // armed units, attack-move each squad cell whose order-recency plane shows no order for

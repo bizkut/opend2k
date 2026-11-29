@@ -1,5 +1,7 @@
 #include "rl/scripted.hpp"
 
+#include "game/world.hpp"
+
 #include <algorithm>
 
 namespace d2k::rl {
@@ -65,10 +67,93 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
         a[3] = nearest(src(kDeployMcv), bx, by);
         return;
     }
+    // An MCV that cannot deploy where it stands (a neighbour tile is not buildable or is occupied,
+    // e.g. by the starting units) moves to the nearest other cell whose centre has a free
+    // buildable 3x3 block, as the built-in AI's dealWithMcv does. Only while it stands still, so
+    // the order is not repeated every decision. (Without this, 10 of 72 Harkonnen starts never
+    // got a base: plan §12.8.)
+    if (vm[kSelMove]) {
+        const std::uint8_t* select = dst(kSelMove) + C + kMaxEntities;
+        auto free3x3 = [&](int cx, int cy) {
+            for (int y = cy - 1; y <= cy + 1; ++y)
+                for (int x = cx - 1; x <= cx + 1; ++x) {
+                    if (x < 0 || x >= mapW_ || y < 1 || y >= mapH_) return false;
+                    const std::size_t i = static_cast<std::size_t>(y) * S + x;
+                    if (!planes[kPlaneBuild * plane + i]) return false;
+                    for (int p : {kPlaneOwnInfantry, kPlaneOwnVehicles, kPlaneOwnBuildingHealth, kPlaneEnemyInfantry,
+                                  kPlaneEnemyVehicles, kPlaneEnemyBuildingHealth})
+                        if (planes[p * plane + i]) return false;
+                }
+            return true;
+        };
+        for (int j = 0; j < kMaxEntities; ++j) {
+            const float* ent = entities + static_cast<std::size_t>(j) * kEntityFeatures;
+            const int type = int(ent[entity::kType] + 0.5f);
+            if (!select[j] || type >= kUnitItems || T_.units[type].specialBehavior != game::behaviour::kMcv ||
+                ent[entity::kCanDeploy] > 0.5f || ent[entity::kMoving] > 0.5f)
+                continue;
+            const double mx = ent[entity::kX] * S, my = ent[entity::kY] * S;
+            const int own = std::clamp(int(my + 0.5) * G / mapH_, 0, G - 1) * G + std::clamp(int(mx + 0.5) * G / mapW_, 0, G - 1);
+            int best = -1;
+            double bd = 1e18;
+            for (int c = 0; c < C; ++c) {
+                if (c == own) continue;
+                const int x0 = (c % G) * mapW_ / G, x1 = (c % G + 1) * mapW_ / G;
+                const int y0 = (c / G) * mapH_ / G, y1 = (c / G + 1) * mapH_ / G;
+                const int cx = (x0 + x1 - 1) / 2, cy = (y0 + y1 - 1) / 2;
+                if (!free3x3(cx, cy)) continue;
+                const double d = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
+                if (d < bd) bd = d, best = c;
+            }
+            if (best < 0) break;
+            a[0] = kSelMove;
+            a[4] = best;
+            a[6 + j] = 1;
+            return;
+        }
+    }
     if (vm[kPlaceBuilding]) {
         a[0] = kPlaceBuilding;
         a[4] = nearest(dst(kPlaceBuilding), bx, by);
         return;
+    }
+    // Base defence: the visible armed enemy unit nearest the base centre, if within kDefendRadius
+    // tiles, draws every armed unit that is neither moving nor fighting; the offensive waits
+    // meanwhile. (Unarmed ones, e.g. harvesters on nearby spice, would stall the offensive.)
+    // (Without it the base fell ~1k ticks after the first enemy arrived: plan §12.8.)
+    const std::uint8_t* emask = obs.entityMask + static_cast<std::size_t>(e) * kMaxEntities;
+    auto cellAt = [&](double x, double y) {
+        return std::clamp(int(y + 0.5) * G / mapH_, 0, G - 1) * G + std::clamp(int(x + 0.5) * G / mapW_, 0, G - 1);
+    };
+    int threat = -1;
+    if (sc[scalar::kOwnBuildings] > 0) {
+        constexpr double kDefendRadius = 12;
+        double td = kDefendRadius * kDefendRadius;
+        for (int j = 0; j < kMaxEntities; ++j) {
+            const float* ent = entities + static_cast<std::size_t>(j) * kEntityFeatures;
+            if (!emask[j] || ent[entity::kOwn] > 0.5f || ent[entity::kIsBuilding] > 0.5f || ent[entity::kArmed] < 0.5f) continue;
+            const int type = int(ent[entity::kType] + 0.5f);  // sandworms belong to no side and cannot be fought off
+            if (type < kUnitItems && T_.units[type].specialBehavior == game::behaviour::kSandworm) continue;
+            const double dx = ent[entity::kX] * S - bx, dy = ent[entity::kY] * S - by, d = dx * dx + dy * dy;
+            if (d < td) td = d, threat = j;
+        }
+    }
+    if (threat >= 0 && vm[kSelAttackMove]) {
+        const std::uint8_t* select = dst(kSelAttackMove) + C + kMaxEntities;
+        bool any = false;
+        for (int j = 0; j < kMaxEntities; ++j) {
+            const float* ent = entities + static_cast<std::size_t>(j) * kEntityFeatures;
+            const bool idle = select[j] && ent[entity::kMoving] < 0.5f && ent[entity::kAttacking] < 0.5f;
+            a[6 + j] = idle;
+            any = any || idle;
+        }
+        if (any) {
+            const float* t = entities + static_cast<std::size_t>(threat) * kEntityFeatures;
+            a[0] = kSelAttackMove;
+            a[4] = cellAt(t[entity::kX] * S, t[entity::kY] * S);
+            return;
+        }
+        std::fill(a + 6, a + 6 + kMaxEntities, 0);
     }
     if (vm[kBuildBuilding]) {
         const std::uint8_t* m = row(kBuildBuilding);
@@ -97,12 +182,19 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     if (vm[kBuildUnit]) {
         const std::uint8_t* m = row(kBuildUnit) + kBuildingItems;
         int best = -1;
-        for (int t = 0; t < kUnitItems; ++t) {
-            if (!m[t]) continue;
-            const auto& u = T_.units[t];
-            if (u.primaryWeapon < 0 || u.specialBehavior != 0) continue;
-            if (best < 0 || u.cost > T_.units[best].cost) best = t;
-        }
+        // Harvesters first: two per refinery (up to 6), which also replaces lost ones. (The teacher
+        // used to keep the two that came with its refineries; they died and income stopped.)
+        const int harvesters = int(sc[scalar::kHarvesters] * 10 + 0.5f);
+        if (harvesters < std::min(2 * groupCount(4), 6))
+            for (int t = 0; t < kUnitItems && best < 0; ++t)
+                if (m[t] && T_.units[t].specialBehavior == game::behaviour::kHarvester) best = t;
+        if (best < 0)
+            for (int t = 0; t < kUnitItems; ++t) {
+                if (!m[t]) continue;
+                const auto& u = T_.units[t];
+                if (u.primaryWeapon < 0 || u.specialBehavior != 0) continue;
+                if (best < 0 || u.cost > T_.units[best].cost) best = t;
+            }
         if (best >= 0) {
             a[0] = kBuildUnit;
             a[2] = best;
@@ -113,7 +205,7 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     for (int t = 0; t < T_.unitCount; ++t)
         if (T_.units[t].primaryWeapon >= 0 && T_.units[t].specialBehavior == 0)
             armed += int(sc[scalar::kUnitsPerType + t] * 10 + 0.5f);
-    if (vm[kSelAttackMove] && armed >= 10) {
+    if (vm[kSelAttackMove] && armed >= 10 && threat < 0) {
         const std::uint8_t* select = dst(kSelAttackMove) + C + kMaxEntities;
         auto inCell = [&](int j, int c) {
             const float* ent = entities + j * kEntityFeatures;
@@ -132,14 +224,23 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
             if (!present || rec[static_cast<std::size_t>(y0) * S + x0] < 255) continue;
             double sx, sy;
             cellCentre(c, sx, sy);
-            double tx = mapW_ - 1 - bx, ty = mapH_ - 1 - by;  // the mirror of the own base
+            // Target: the nearest visible enemy building; with none in sight, the mirror of the own
+            // base while it is unexplored, then the nearest shrouded tile (the opponent's last
+            // buildings hide there; plan §12.8).
+            double tx = mapW_ - 1 - bx, ty = mapH_ - 1 - by;
+            const std::uint8_t* shroud = planes + kPlaneShroud * plane;
+            const bool mirrorHidden = shroud[static_cast<std::size_t>(int(ty)) * S + int(tx)] != 0;
             double bd = 1e18;
-            for (int y = 0; y < mapH_; ++y)
-                for (int x = 0; x < mapW_; ++x)
-                    if (eb[static_cast<std::size_t>(y) * S + x]) {
-                        const double d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
-                        if (d < bd) bd = d, tx = x, ty = y;
-                    }
+            for (const std::uint8_t* p : {eb, mirrorHidden ? nullptr : shroud}) {
+                if (!p) break;
+                for (int y = 0; y < mapH_; ++y)
+                    for (int x = 0; x < mapW_; ++x)
+                        if (p[static_cast<std::size_t>(y) * S + x]) {
+                            const double d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+                            if (d < bd) bd = d, tx = x, ty = y;
+                        }
+                if (bd < 1e18) break;
+            }
             a[0] = kSelAttackMove;
             for (int j = 0; j < kMaxEntities; ++j) if (select[j]) a[6 + j] = inCell(j, c);
             a[4] = std::clamp(int(ty) * G / mapH_, 0, G - 1) * G + std::clamp(int(tx) * G / mapW_, 0, G - 1);

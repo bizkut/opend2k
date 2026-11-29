@@ -715,6 +715,35 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
 - **Layout-2 checkpoints stay measurable:** a worktree of `e5d0a36` (last layout-2 commit) builds the old library, and its own `tools/rl` evaluates old checkpoints on the same games (the engine is unchanged, so seeds give the same games). Stage 1 there: **378 / 21 / 33 = 87.5 %** (teacher 88.0 %).
 - **Milestone 1 gate:** the entity-interface BC model within 3 points of stage 1 on these paired games, i.e. **≥ 84.5 %**, judged after a fresh-seed re-score of the selected checkpoint.
 
+### 12.8 Teacher v2 (v1.43; owner: "investigate the teacher's Harkonnen games and fix it", then "do the recommended order" for all houses)
+**Diagnosis** (per-game timelines, all houses, 72 games each, recorded with `tools/rl`'s binding):
+- **Harkonnen at Easy 10,500:** in 10 of 72 starts the MCV never deployed (a neighbour tile occupied or unbuildable). 7 of those 10 were lost, 3 ran out of time. Other Harkonnen games lost 1. The built-in AI as Harkonnen wins 93 %, so the house was never the problem.
+- **Normal 5,000 and Hard, all houses:** always exactly 2 harvesters, never replaced (0.1-0.5 left at the end of a loss). The army peaked at ~11 armed units. The enemy reached the base at 9-12k ticks and the first building fell ~1k ticks later, usually before the 10-unit attack threshold.
+- **Time-limit games after the economy/defence fixes:** 100+ armed units with no enemy building in sight. The offensive aimed at the mirror of the own base and stopped there, while the opponent's last buildings sat in shroud. A sandworm near the base counted as a permanent threat.
+
+**Changes (`src/rl/scripted.cpp`, still a pure function of the observation):**
+1. An MCV that cannot deploy where it stands moves to the nearest cell whose centre has a free buildable 3×3 block (the built-in AI's `dealWithMcv`).
+2. Harvesters first in unit production: two per refinery, up to 6, which also replaces lost ones.
+3. Base defence: the armed enemy unit nearest the base (≤ 12 tiles; sandworms excluded) draws every own armed unit that is neither moving nor fighting. The offensive waits while a threat is present.
+4. Offensive target: a visible enemy building; else the mirror of the own base while it is unexplored; else the nearest shrouded tile.
+
+**Results (paired games, seed 930000001, 432 games, random house; wins / losses / time limit):**
+
+| Setting | Teacher v1 | MCV fix only | **Teacher v2** | Built-in AI in our seat |
+|---|---|---|---|---|
+| Easy 10,500 | 380 / 20 / 32 = 88.0 % | 91.9 % | **424 / 0 / 8 = 98.1 %** | — |
+| Easy 5,000 | 66.9 % | 71.1 % | **335 / 54 / 43 = 77.5 %** | 45.4 % |
+| Normal 10,500 | 33.3 % | 36.8 % | **268 / 102 / 62 = 62.0 %** | 19.2 % |
+| Normal 7,500 | 16.0 % | 19.0 % | **128 / 246 / 58 = 29.6 %** | 9.0 % |
+| Normal 6,250 | 13.4 % | 14.6 % | **84 / 293 / 55 = 19.4 %** | 6.0 % |
+| Normal 5,000 | 17.1 % | 18.3 % | **87 / 281 / 64 = 20.1 %** | 2.8 % |
+| Hard 10,500 | 5.8 % | 6.7 % | **51 / 307 / 74 = 11.8 %** | 1.2 % |
+
+- Each change was kept only after the same paired games showed it helped. The shroud target first went to the nearest unexplored tile, which cost Normal 5,000 wins (66 vs 87); mirror-first fixed that.
+- Per house at Normal 10,500 (144 games each): Atreides 49 %, Harkonnen 71 %, Ordos 66 %. **Atreides is now the weakest house.**
+- Remaining failure mode (not yet scripted): at Normal the army still arrives in waves and games grind on with steady losses. Candidates: gathering one army before attacking, factory upgrades and a better unit mix.
+- **Consequence:** every copied model (stages 1-5, `m1_easy10500`) learned teacher v1. The copying curriculum restarts from teacher v2 on the entity interface; gates are re-derived from the v2 numbers above.
+
 ## 13. Staying compatible with upstream OpenD2K
 
 The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k`). Upstream evolves the engine (new rules, AI fixes, community features), so RL work must survive `git pull` with minimal conflicts. It must also detect when an update changes how the game plays.
@@ -840,3 +869,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.40 (2026-11-29): status bullets use the paired numbers; stage 2 is 4.4 points behind the teacher on paired games, outside its gate.
 - v1.41 (2026-11-29): Phase 4a milestone 1 started (owner: next phase): layout 3 entity list (E = 128), Bernoulli unit selection, target pointer, `sel_*` verbs; teacher re-expressed with identical play.
 - v1.42 (2026-11-29): layout-3 teacher identical to layout 2 in all four settings incl. Easy 10,500; stage 1 paired reference 87.5 % (layout-2 worktree); milestone 1 gate ≥ 84.5 %.
+- v1.43 (2026-11-29): teacher v2 (MCV unstuck, harvester replacement, base defence, shroud exploration) from per-house loss diagnosis; paired results 88→98 % Easy 10,500, 33→62 % Normal 10,500, 17→20 % Normal 5,000, 6→12 % Hard.
