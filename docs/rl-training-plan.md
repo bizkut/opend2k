@@ -817,7 +817,7 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
     - **Checkpoint 400 dropped to 226 / 206 = 52.3 %.** It reproduced exactly, so it is not an evaluation artefact; with the most likely action it scores 236 = 54.6 % (checkpoint 300: 362 = 83.8 % that way).
       - `model_N` is saved right after update N's optimiser step.
       - Training games average recent episodes, so they show each policy with a lag: 84-89 % up to update 400, **70 % at update 410**, 89 % again at 420.
-      - So one bad update at 400 was undone within ~20 updates. The logged KL (0.107 at update 400) was the last minibatch only. The log now reports the mean and the maximum over all minibatches (`kl`, `klmax`), to base any early-stop rule on measured drift.
+      - So one bad update at 400, with an **apparent** recovery in the training games by update 420. Those averages use training seeds and are noisy, and no checkpoint exists between 400 and 500; checkpoint 500's selection score is the real test. The logged KL (0.107 at update 400) was the last minibatch only. The log now reports the mean and the maximum over all minibatches (`kl`, `klmax`), to base any early-stop rule on measured drift.
   - **Unresolved slowdown:** the first launch with the default `--bc-reg 0.5` ran at 13 steps/s; the sampled process was waiting on MPS syncs. With `--bc-reg 0` a profiled run (`D2K_PROFILE=1`) did each update in ~5-7 s. A `--bc-reg 0.5` profiled run printed no update within 150 s, but its exit status was lost and it shared the GPU with two other runs. So the regulariser is the working hypothesis, not a confirmed cause. Needs a timed first update with `--bc-reg 0.5` on an idle GPU before PPO in full games (which uses the regulariser).
 ## 13. Staying compatible with upstream OpenD2K
 
@@ -953,4 +953,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.49 (2026-11-29): battle PPO started (`battle_ppo1` collapsed at entropy 0 from the copied model; `battle_ppo2` from scratch, ent 0.01); baselines on seed 920000001 (attack-move 58.6 %, focus 77.3 %); `D2K_PROFILE` timers; unresolved: default bc-reg run was ~100× slower (hypothesis, not confirmed).
 - v1.50 (2026-11-29): battle PPO from scratch stalls at the do-nothing level (~1 %); `battle_bc1` copies scripted focus fire (2M) then PPO (4M); `train.py --micro`.
 - v1.51 (2026-11-29): battle copy-then-PPO: checkpoint 300 beats scripted focus fire on three paired battle sets (1,296 battles: 80.8 vs 76.8 %).
-- v1.52 (2026-11-29): battle checkpoint 400 collapsed (52 %) after one bad PPO update, recovered in training by update 420; `train.py` logs mean and max KL over all minibatches.
+- v1.52 (2026-11-29): battle checkpoint 400 collapsed (52 %) after one bad PPO update; training-game averages suggest a recovery by update 420 (to be confirmed by checkpoint 500); `train.py` logs mean and max KL over all minibatches.
