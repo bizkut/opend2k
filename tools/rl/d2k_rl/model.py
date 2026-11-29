@@ -254,3 +254,13 @@ class Policy(nn.Module):
                 adapted.append(k)
         self.load_state_dict(load, strict=False)
         return adapted
+
+    def zero_inputs(self, entity_features: list[int] = (), scalars: list[int] = ()):
+        """Zero the input weights of observation features a loaded checkpoint never saw (always 0
+        in its layout, so their weights kept their random initialisation): a newly exposed feature
+        then starts with no effect instead of a random one."""
+        with torch.no_grad():
+            for k in entity_features:  # entity_input columns: own/building (2), type emb (16), class emb (4), features 4..
+                self.entity_input.weight[:, 2 + 16 + 4 + (k - 4)] = 0
+            for k in scalars:
+                self.scalar_mlp[0].weight[:, k] = 0

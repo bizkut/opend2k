@@ -132,6 +132,11 @@ def main():
             raise SystemExit(f"--init {a.init}: {err}")
         if adapted:
             print(f"--init: adapted {adapted}", flush=True)
+        if ck.get("stamps", {}).get("layout_version", 0) < 4 <= env.stamps["layout_version"]:
+            # Layout 4 filled entity slots 20-22 and scalars 215-216 (plan §12.12), which older
+            # checkpoints only ever saw as 0: start them with no effect.
+            model.zero_inputs(entity_features=[20, 21, 22], scalars=[215, 216])
+            print("--init: zeroed the input weights of the layout-4 rally features", flush=True)
 
     N, T = a.envs, a.steps
     P = (T, N, spec["planes"], spec["obs_size"], spec["obs_size"])
