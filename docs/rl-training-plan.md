@@ -785,7 +785,20 @@ Owner: "proceed with the next phase". Milestone 1 builds the interface and copie
   - Sampling is not the cause: checkpoint 200 played its most likely action at 59 % (144 games).
   - Per-order agreement (`imitation.py`): every other order type was copied 98-100 % of the time. But the teacher's **move to the rally point** (4.0 % of decisions) matched only **4 %** at checkpoint 200 and 66 % at ~4.5M steps. **Attack together** (1.8 %) matched 25 % and then 40 %. Noop and repair are 90 % of decisions and dominate the loss, so the army stayed home.
 - **Fix 1 (owner's choice):** `train.py --verb-balance 0.5` weights each decision by (batch share of the teacher's order type)^-0.5, normalised to mean 1, in the head-balanced imitation loss. The curriculum driver passes it by default. The v3 run was stopped at 5.8M steps; curriculum **v3b** restarts stage 1 from `m1_easy10500/model_600`.
-- If v3b stage 1 still misses the gate: fix 2, observation inputs for the teacher's counts (distance to the rally point per entity; idle armed units at the rally point).
+- **v3b stage 1 failed:** selection 40.0 / 52.1 / 66.0 / **83.6** / 75.2 / 75.7 / 66.0 % for checkpoints 100-700. `model_400` held-out: 360 / 45 / 27 = 83.3 %, below the 95.8 % gate; the driver stopped.
+  - Agreement shows why: `model_700` copies the gather orders *better* than `model_400` (rally move 80.4 vs 66.6 %, attack together 60.4 vs 50.1 %), but agrees less on "noop" (95.7 vs 97.8 %) and plays worse.
+  - The weighting taught *how often* to issue these orders, not *when*. When depends on whether a unit is idle and away from the rally point, and whether 12 idle units stand there, which the model must infer from raw positions.
+
+### 12.12 Layout 4: the teacher's decision inputs in the observation (v1.53)
+- **Fix 2:** the env exposes the teacher's gather-and-defend geometry. The constants move to `env.hpp` `namespace rally` (kDist 8, kRadius 5, kBaseRadius 15, kDefendRadius 12, kWave 12), shared by env and teacher.
+  - Entity slots 20-22 for own units: distance to the rally point / obsSize, idle-armed-squad-unit-at-rally flag, within-base-radius flag.
+  - Scalars 215 (idle armed units at the rally point / 12) and 216 (visible armed non-sandworm enemy within 12 tiles of the base centre).
+  - All are 0 without own buildings (tank battle; before the MCV deploys).
+- **Checks:**
+  - Teacher unchanged (Normal 10,500 301 / 51 / 80, Easy 10,500 427 / 0 / 5); ctest 4/4; `rl_env_test` passes.
+  - Over 3,000 steps × 72 games (Normal 10,500) the features match the teacher's decisions: rally count ≥ 12 at all 250 wave launches; none of the units in 8,149 rally moves flagged at rally; 1,329 defensive attack orders with the threat flag on.
+- Layout version 4. `--init` from layout-3 checkpoints loads every tensor (shapes unchanged) with a warning. The battle runs keep the layout-3 `build-dev` library.
+- **Curriculum v3c:** `curriculum.py --prefix v3c --init runs/v3b_easy10500/model_400.pt` (verb balance 0.5 as in v3b).
 
 ### 12.11 Milestone 2: tank battle micro scenario (v1.48)
 Owner: "start milestone 2". Purpose: train per-unit skills the teacher never shows (it never uses `sel_attack`, so the target head has no training signal; it selects only whole groups).
@@ -954,3 +967,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.50 (2026-11-29): battle PPO from scratch stalls at the do-nothing level (~1 %); `battle_bc1` copies scripted focus fire (2M) then PPO (4M); `train.py --micro`.
 - v1.51 (2026-11-29): battle copy-then-PPO: checkpoint 300 beats scripted focus fire on three paired battle sets (1,296 battles: 80.8 vs 76.8 %).
 - v1.52 (2026-11-29): battle checkpoint 400 collapsed (52 %) after one bad PPO update; training-game averages suggest a recovery by update 420 (to be confirmed by checkpoint 500); `train.py` logs mean and max KL over all minibatches.
+- v1.53 (2026-11-29): v3b stage 1 failed (83.3 % held-out vs 95.8 % gate; gather orders copied at the wrong moments); layout 4 exposes the teacher's rally/defence inputs; curriculum v3c started.

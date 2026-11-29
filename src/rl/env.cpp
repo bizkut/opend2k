@@ -640,6 +640,26 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
     collectEntities();
     std::fill(entities, entities + kMaxEntities * kEntityFeatures, 0.0f);
     std::fill(entityMask, entityMask + kMaxEntities, 0);
+    // The teacher's gather-and-defend geometry (plan §12.12): base centre = mean of the own
+    // buildings' tiles (the own-building plane), rally point towards the mirror of it.
+    double bx = W / 2.0, by = H / 2.0;
+    bool hasBase = false;
+    {
+        double sx = 0, sy = 0;
+        int n = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const Cell& c = w.cell(x, y);
+                if (!(c.flags & cell_flags::kBuilding) || c.buildingSide != kAgent) continue;
+                if (!w.sides()[kAgent].buildings[static_cast<std::size_t>(c.buildingIndex)].alive) continue;
+                sx += x, sy += y, ++n;
+            }
+        if (n) bx = sx / n, by = sy / n, hasBase = true;
+    }
+    const double mxr = W - 1 - bx, myr = H - 1 - by, ml = std::max(1.0, std::hypot(mxr - bx, myr - by));
+    const double rx = bx + (mxr - bx) * rally::kDist / ml, ry = by + (myr - by) * rally::kDist / ml;
+    int rallyIdle = 0;
+    bool baseThreat = false;
     for (int j = 0; j < static_cast<int>(entities_.size()); ++j) {
         const EntityRef& ref = entities_[j];
         const Side& side = w.sides()[ref.side];
@@ -684,6 +704,18 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
             f[entity::kFacingSin] = std::sin(angle); f[entity::kFacingCos] = std::cos(angle);
             f[entity::kSelected] = ref.side == kAgent && std::find(selected_.begin(), selected_.end(), ref.index) != selected_.end();
             f[entity::kCanDeploy] = ref.side == kAgent && t.specialBehavior == behaviour::kMcv && w.canDeployMcv(kAgent, ref.index);
+            const double ux = u.tileX(), uy = u.tileY();
+            if (ref.side == kAgent && hasBase) {  // no base (tank battle, before the MCV deploys): all 0
+                const double dr = std::hypot(ux - rx, uy - ry);
+                const bool idle = u.state != UnitState::Moving && !f[entity::kAttacking];
+                f[entity::kRallyDist] = static_cast<float>(std::min(dr, double(Sz)) / Sz);
+                f[entity::kAtRally] = idle && squadUnit(u, true) && dr <= rally::kRadius;
+                f[entity::kNearBase] = std::hypot(ux - bx, uy - by) <= rally::kBaseRadius;
+                rallyIdle += f[entity::kAtRally] > 0;
+            } else if (ref.side != kAgent && hasBase && t.primaryWeapon >= 0 && t.specialBehavior != behaviour::kSandworm &&
+                       (ux - bx) * (ux - bx) + (uy - by) * (uy - by) < rally::kDefendRadius * rally::kDefendRadius) {
+                baseThreat = true;
+            }
         }
     }
     computeMasks();
@@ -797,6 +829,8 @@ void Env::observe(std::uint8_t* planes, float* scalars, std::uint8_t* masks, flo
     scalars[k::kMapWidth] = static_cast<float>(W) / Sz;
     scalars[k::kMapHeight] = static_cast<float>(H) / Sz;
     scalars[k::kHouse + house_] = 1.0f;
+    scalars[k::kRallyIdle] = rallyIdle / float(rally::kWave);
+    scalars[k::kBaseThreat] = baseThreat;
 
     std::memcpy(masks, mask_.data(), mask_.size());
 }

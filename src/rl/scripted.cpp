@@ -180,8 +180,7 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     };
     int threat = -1;
     if (sc[scalar::kOwnBuildings] > 0) {
-        constexpr double kDefendRadius = 12;
-        double td = kDefendRadius * kDefendRadius;
+        double td = rally::kDefendRadius * rally::kDefendRadius;
         for (int j = 0; j < kMaxEntities; ++j) {
             const float* ent = entities + static_cast<std::size_t>(j) * kEntityFeatures;
             if (!emask[j] || ent[entity::kOwn] > 0.5f || ent[entity::kIsBuilding] > 0.5f || ent[entity::kArmed] < 0.5f) continue;
@@ -259,8 +258,8 @@ void ScriptedPolicy::actOne(const Buffers& obs, int e, std::int32_t* a) {
     // attack together. Idle units out in the field (after a fight) carry on attacking. (The v1/v2
     // teacher sent each map cell's units as soon as 10 existed, so they arrived in waves.)
     if (vm[kSelAttackMove] && threat < 0) {
-        constexpr int kWave = 12;  // swept 8 / 12 / 16 on paired games (plan §12.9)
-        constexpr double kRallyDist = 8, kRallyRadius = 5, kBaseRadius = 15;
+        using rally::kWave;  // swept 8 / 12 / 16 on paired games (plan §12.9)
+        const double kRallyDist = rally::kDist, kRallyRadius = rally::kRadius, kBaseRadius = rally::kBaseRadius;
         const std::uint8_t* selA = dst(kSelAttackMove) + C + kMaxEntities;
         const std::uint8_t* selM = vm[kSelMove] ? dst(kSelMove) + C + kMaxEntities : nullptr;
         const double mx = mapW_ - 1 - bx, my = mapH_ - 1 - by;  // the mirror of the own base

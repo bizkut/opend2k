@@ -45,7 +45,15 @@ constexpr int kActionHeads = 6 + kMaxEntities;
 constexpr int kPlanes = 23;
 constexpr int kScalars = 256;
 constexpr int kInfoSize = 9;
-constexpr int kLayoutVersion = 3;
+constexpr int kLayoutVersion = 4;  // == D2K_RL_LAYOUT_VERSION (d2k_rl.h): bump on any obs/mask/action layout change
+// The scripted teacher's gather-and-defend geometry (plan §12.9), shared with the observation
+// features that expose it (entity::kRallyDist.., scalar::kRallyIdle, kBaseThreat; plan §12.12).
+// Base centre = mean tile of the own buildings' tiles; rally = kRallyDist tiles from it towards
+// the mirror of the base centre.
+namespace rally {
+constexpr double kDist = 8, kRadius = 5, kBaseRadius = 15, kDefendRadius = 12;
+constexpr int kWave = 12;
+}
 // Squad-order recency is observed up to this many decisions (kPlaneOrderRecency saturates there).
 constexpr int kOrderRecencyMax = 40;
 // Simulation sources this library was built from: "game:<tree> formats:<tree>[+dirty]" (cmake/RLRev.cmake).
@@ -78,20 +86,24 @@ constexpr int kCredits = 0, kCash = 1, kSpice = 2, kStorage = 3, kPowerOut = 4, 
               kUnitsPerType = 50,       // 60: Side::unitsExistPerType / 10
               kBuildingsPerGroup = 110, // 100: Side::buildingsExistPerGroup / 10
               kMapWidth = 210, kMapHeight = 211,
-              kHouse = 212;  // 3: one-hot of the agent's house (Atreides, Harkonnen, Ordos)
+              kHouse = 212,  // 3: one-hot of the agent's house (Atreides, Harkonnen, Ordos)
+              kRallyIdle = 215,   // idle armed squad units within rally::kRadius of the rally point / rally::kWave
+              kBaseThreat = 216;  // 1: a visible armed enemy unit (not a sandworm) within rally::kDefendRadius of the base centre
 }
 
 // Entity features: x/y are tiles divided by obsSize (buildings use footprint centre);
 // health is current/max HP, load is harvester blobs/7, reload is delay/long delay.
 // Moving and attacking reflect unit state; facing uses body direction. Flags are 0/1.
-// Selected marks own units ordered by the last action; 20..23 are zero padding.
+// Selected marks own units ordered by the last action. Own units also carry the rally geometry:
+// distance to the rally point / obsSize, idle-armed-at-rally and within-base-radius flags.
+// 23 is zero padding.
 namespace entity {
 constexpr int kOwn = 0, kIsBuilding = 1, kType = 2, kClass = 3;
 constexpr int kX = 4, kY = 5, kHealth = 6, kArmed = 7, kMoving = 8, kAttacking = 9,
               kLoad = 10, kReload = 11, kFacingSin = 12, kFacingCos = 13,
               kBuildup = 14, kSelling = 15, kRepairing = 16, kPrimary = 17,
-              kSelected = 18, kCanDeploy = 19, kReserved20 = 20, kReserved21 = 21,
-              kReserved22 = 22, kReserved23 = 23;
+              kSelected = 18, kCanDeploy = 19, kRallyDist = 20, kAtRally = 21,
+              kNearBase = 22, kReserved23 = 23;
 }
 
 // info[kInfoSize], written on the step an episode ends (terminated or truncated).
