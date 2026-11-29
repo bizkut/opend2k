@@ -836,6 +836,17 @@ Owner: "start milestone 2". Purpose: train per-unit skills the teacher never sho
   - **Final battle result:** checkpoints 500 / 600 / 700: 84.0 / **85.2** / 79.9 % (selection). `model_600` on the held-out sets: **368** (seed 930000001) and **369** (950000001) of 432.
     - Held-out total: **737 / 864 = 85.3 % vs scripted focus fire 661 / 864 = 76.5 % (+8.8 points, ~5 standard errors)** and attack-move 499 / 864 = 57.8 %.
     - Promoted as `runs/battle_rl_best.pt`. **The first result where RL clearly goes beyond a hand-written player.**
+  - **Does scripted focus fire help in full games? (owner: "run the test"; held-out seed 940000001, 432 games, teacher v3)**
+
+    | Setting | Teacher v3 | + focus fire, before production | + focus fire, after production, idle units only |
+    |---|---|---|---|
+    | Normal 10,500 | 282 / 47 / 103 = 65.3 % | 106 / 105 / 221 = 24.5 % | 263 / 40 / 129 = 60.9 % |
+    | Normal 5,000 | 103 / 237 / 92 = 23.8 % | 28 / 286 / 118 = 6.5 % | 70 / 252 / 110 = 16.2 % |
+    | Hard 10,500 | 57 / 247 / 128 = 13.2 % | 9 / 283 / 140 = 2.1 % | 46 / 196 / 190 = 10.6 % |
+
+    - Both variants are worse everywhere, mainly through more time-limit games. Units chase the weakest nearby enemy and stop advancing on the base. The first variant also stopped production during fights.
+    - The second variant loses fewer games at Hard (196 vs 247): the army survives fights better but wins fewer games.
+    - Conclusion: a hand-written focus-fire rule does not carry the battle gain into full games. Targeting has to be traded off against the offensive, so a transferred skill would have to be learned in full games (RL there), not scripted. The experiment code was removed; the teacher is unchanged.
   - **Unresolved slowdown:** the first launch with the default `--bc-reg 0.5` ran at 13 steps/s; the sampled process was waiting on MPS syncs. With `--bc-reg 0` a profiled run (`D2K_PROFILE=1`) did each update in ~5-7 s. A `--bc-reg 0.5` profiled run printed no update within 150 s, but its exit status was lost and it shared the GPU with two other runs. So the regulariser is the working hypothesis, not a confirmed cause. Needs a timed first update with `--bc-reg 0.5` on an idle GPU before PPO in full games (which uses the regulariser).
 ## 13. Staying compatible with upstream OpenD2K
 
@@ -974,3 +985,4 @@ The checkout tracks upstream directly (`origin` = `github.com/0x1337c0d3/opend2k
 - v1.52 (2026-11-29): battle checkpoint 400 collapsed (52 %) after one bad PPO update; training-game averages suggest a recovery by update 420 (to be confirmed by checkpoint 500); `train.py` logs mean and max KL over all minibatches.
 - v1.53 (2026-11-29): v3b stage 1 failed (83.3 % held-out vs 95.8 % gate; gather orders copied at the wrong moments); layout 4 exposes the teacher's rally/defence inputs; curriculum v3c started.
 - v1.54 (2026-11-29): battle RL `model_600` 85.3 % vs focus fire 76.5 % on 864 held-out battles (promoted `battle_rl_best.pt`); `--init` zeroes never-seen input weights for layout 4; v3c relaunched.
+- v1.55 (2026-11-29): scripted focus fire in full games makes the teacher worse (Normal 10,500 65 → 25 / 61 %; Hard 13 → 2 / 11 %); the battle gain does not transfer through a hand-written rule.
