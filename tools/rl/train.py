@@ -226,7 +226,7 @@ def main():
 
         # Minibatches are groups of whole environments, so the memory replays each env's
         # sequence from its state at the start of the rollout.
-        clipfracs, kl = [], torch.tensor(0.0)
+        clipfracs, kls = [], []
         envs_per_mb = max(1, N // a.minibatches)
         for _ in range(a.epochs):
             perm = torch.randperm(N, device=dev)
@@ -240,7 +240,7 @@ def main():
                 old = logps[:, e]
                 ratio = (newlogp - old).exp()
                 with torch.no_grad():
-                    kl = ((ratio - 1) - (newlogp - old)).mean()
+                    kls.append(((ratio - 1) - (newlogp - old)).mean())
                     clipfracs.append(((ratio - 1).abs() > a.clip).float().mean().item())
                 madv = adv[:, e]
                 madv = (madv - madv.mean()) / (madv.std() + 1e-8)
@@ -270,6 +270,8 @@ def main():
         update += 1
 
         sps = N * T / (time.perf_counter() - t0)
+        kl_all = torch.stack(kls)  # every minibatch of this update, not just the last one
+        kl_mean, kl_max = kl_all.mean().item(), kl_all.max().item()
         if recent:
             r = np.array(recent)
             # Per-game rates of the last 200 finished episodes. In steady state each env slot
@@ -281,7 +283,7 @@ def main():
             win = loss_ = trunc = ret = length = ticks = invalid = float("nan")
         writer.writerow([update, done_steps, f"{sps:.0f}", f"{shaping:.3f}", total_eps, f"{win:.3f}", f"{loss_:.3f}",
                          f"{trunc:.3f}", f"{ret:.3f}", f"{length:.0f}", f"{ticks:.0f}", f"{invalid:.2f}",
-                         f"{pg.item():.4f}", f"{v_loss.item():.4f}", f"{entropy.item():.3f}", f"{kl.item():.4f}",
+                         f"{pg.item():.4f}", f"{v_loss.item():.4f}", f"{entropy.item():.3f}", f"{kl_mean:.4f}",
                          f"{np.mean(clipfracs):.3f}"])
         log.flush()
         if update % 10 == 0 or update == 1:
@@ -289,7 +291,7 @@ def main():
             print(f"upd {update:5d} steps {done_steps / 1e6:7.2f}M sps {sps:6.0f} eps {total_eps:5d} "
                   f"win {win:.2f} loss {loss_:.2f} trunc {trunc:.2f} ret {ret:+.2f} len {length:.0f} "
                   f"{'bc-nll' if bc else 'pg'} {pg.item():.3f} v {v_loss.item():.3f} ent {entropy.item():.2f} "
-                  f"kl {kl.item():.4f} shaping {shaping:.2f} bc-reg {bc_reg:.2f} [{el / 60:.1f} min]", flush=True)
+                  f"kl {kl_mean:.4f} klmax {kl_max:.4f} shaping {shaping:.2f} bc-reg {bc_reg:.2f} [{el / 60:.1f} min]", flush=True)
         ck = {"model": model.state_dict(), "opt": opt.state_dict(), "steps": done_steps, "update": update,
               "spec": spec, "args": vars(a), "stamps": env.stamps}
         if update % a.save_every == 0:
